@@ -1,7 +1,9 @@
 import maplibregl, { type ExpressionSpecification, type GeoJSONSource, type StyleSpecification, type SymbolLayerSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { h, plural, prefersReducedMotion } from './dom';
-import { fmtWhen } from './format';
+import { driveOf, modelsLine, type Road } from './facts';
+import { fmtKm, fmtMinutes, fmtWhen } from './format';
+import { icon } from './icons';
 import { bufferLine } from './buffer';
 import { boundsOf, lineFor, type Shapes } from './geometry';
 import type { Feature } from 'geojson';
@@ -41,6 +43,10 @@ export interface MapHandlers {
   onClearSelection(): void;
   onHoverCorridor(id: string | null): void;
   onBasemapFailed(): void;
+  /** the "show all trips" button on the map */
+  onResetView(): void;
+  /** distance, driving time and main roads of a route, once its road has been looked up */
+  roadOf(c: Corridor): Road | null;
 }
 
 type Padding = { top: number; bottom: number; left: number; right: number };
@@ -79,6 +85,23 @@ const stationRadius = (add = 0): ExpressionSpecification => [
 ];
 const BASE_LAYERS: Record<string, number> = { 'cor-later': 0.5, 'cor-soon': 0.8, 'cor-now-glow': 0.2, 'cor-now': 0.95 };
 const ARROW_OPACITY: ExpressionSpecification = ['match', ['get', 'rank'], 0, 0.85, 1, 0.75, 0.55];
+const GLOW_OPACITY = 0.18; // the soft light around pick-up points with a car you can take now
+// The first trips fade in rather than pop: upcoming routes first, then the available ones, the pick-up points and
+// last the arrows and names. [layer, paint property, delay in ms]
+const INTRO: [string, string, number][] = [
+  ['cor-later', 'line-opacity', 0],
+  ['cor-soon', 'line-opacity', 80],
+  ['cor-now-glow', 'line-opacity', 200],
+  ['cor-now', 'line-opacity', 200],
+  ['cor-pulse', 'line-opacity', 500],
+  ['st-glow', 'circle-opacity', 450],
+  ['st-dot', 'circle-opacity', 380],
+  ['st-dot', 'circle-stroke-opacity', 380],
+  ['cor-arrows', 'icon-opacity', 650],
+  ['st-label-hub', 'text-opacity', 600],
+  ['st-label', 'text-opacity', 700],
+];
+const INTRO_MS = 900;
 
 // ---------- line-gradient helpers (light running along a line; needs a source with lineMetrics) ----------
 
@@ -152,6 +175,9 @@ export class TripMap {
   private circleKm = 0;
   private flowSig = '';
   private flowCoords: [number, number][] | null = null;
+  private shown = false; // the trips have faded in (they start invisible)
+  private pins: maplibregl.Marker[] = [];
+  private pinsFor = '';
 
   constructor(
     container: HTMLElement,
@@ -172,6 +198,9 @@ export class TripMap {
     });
     this.map.touchZoomRotate.disableRotation();
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    // Under the zoom buttons: back to the whole picture
+    const fitAll = h('button', { type: 'button', class: 'fit-all', 'aria-label': 'Show all trips', title: 'Show all trips', onclick: () => this.handlers.onResetView() }, icon('fit'));
+    this.map.addControl({ onAdd: () => h('div', { class: 'maplibregl-ctrl maplibregl-ctrl-group' }, fitAll), onRemove: () => fitAll.parentElement?.remove() }, 'top-right');
 
     this.readyPromise = new Promise((resolve) => {
       this.map.on('load', () => {
@@ -245,7 +274,7 @@ export class TripMap {
         source: 'corridors',
         filter: ['==', ['get', 'rank'], 2],
         layout: round,
-        paint: { 'line-color': lineColor('later'), 'line-width': lineWidth(0.8), 'line-opacity': BASE_LAYERS['cor-later'], 'line-dasharray': [0.6, 1.8] },
+        paint: { 'line-color': lineColor('later'), 'line-width': lineWidth(0.8), 'line-opacity': 0, 'line-dasharray': [0.6, 1.8] },
       },
       firstSymbol,
     );
@@ -256,7 +285,7 @@ export class TripMap {
         source: 'corridors',
         filter: ['==', ['get', 'rank'], 1],
         layout: round,
-        paint: { 'line-color': lineColor('soon'), 'line-width': lineWidth(0.85), 'line-opacity': BASE_LAYERS['cor-soon'], 'line-dasharray': [2.4, 1.5] },
+        paint: { 'line-color': lineColor('soon'), 'line-width': lineWidth(0.85), 'line-opacity': 0, 'line-dasharray': [2.4, 1.5] },
       },
       firstSymbol,
     );
@@ -267,7 +296,7 @@ export class TripMap {
         source: 'corridors',
         filter: ['==', ['get', 'rank'], 0],
         layout: round,
-        paint: { 'line-color': lineColor('now'), 'line-width': lineWidth(3.4), 'line-blur': 7, 'line-opacity': BASE_LAYERS['cor-now-glow'] },
+        paint: { 'line-color': lineColor('now'), 'line-width': lineWidth(3.4), 'line-blur': 7, 'line-opacity': 0 },
       },
       firstSymbol,
     );
@@ -279,7 +308,7 @@ export class TripMap {
         source: 'corridors',
         filter: ['all', ['==', ['get', 'rank'], 0], ['get', 'expiring']],
         layout: { 'line-cap': 'round', 'line-join': 'round' },
-        paint: { 'line-color': lineColor('now'), 'line-width': lineWidth(5), 'line-blur': 9, 'line-opacity': 0.35 },
+        paint: { 'line-color': lineColor('now'), 'line-width': lineWidth(5), 'line-blur': 9, 'line-opacity': 0 },
       },
       firstSymbol,
     );
@@ -290,7 +319,23 @@ export class TripMap {
         source: 'corridors',
         filter: ['==', ['get', 'rank'], 0],
         layout: round,
-        paint: { 'line-color': lineColor('now'), 'line-width': lineWidth(1), 'line-opacity': BASE_LAYERS['cor-now'] },
+        paint: { 'line-color': lineColor('now'), 'line-width': lineWidth(1), 'line-opacity': 0 },
+      },
+      firstSymbol,
+    );
+    // The route under the pointer (or picked in the list) lights up in its own colour
+    map.addLayer(
+      {
+        id: 'cor-hover',
+        type: 'line',
+        source: 'corridors',
+        layout: round,
+        paint: {
+          'line-color': lineColorByRank,
+          'line-width': lineWidth(3),
+          'line-blur': 6,
+          'line-opacity': ['case', ['boolean', ['feature-state', 'selected'], false], 0.55, ['boolean', ['feature-state', 'hover'], false], 0.5, 0],
+        },
       },
       firstSymbol,
     );
@@ -331,7 +376,7 @@ export class TripMap {
           'icon-color': COLORS.arrow,
           'icon-halo-color': lineColorByRank,
           'icon-halo-width': ['interpolate', ['linear'], ['zoom'], 3, 1.6, 12, 2.2],
-          'icon-opacity': ARROW_OPACITY,
+          'icon-opacity': 0,
         },
       },
       firstSymbol,
@@ -350,7 +395,7 @@ export class TripMap {
       type: 'circle',
       source: 'stations',
       filter: ['get', 'hasNow'],
-      paint: { 'circle-radius': stationRadius(6), 'circle-color': pColor('now'), 'circle-opacity': 0.18, 'circle-blur': 0.7 },
+      paint: { 'circle-radius': stationRadius(6), 'circle-color': pColor('now'), 'circle-opacity': 0, 'circle-blur': 0.7 },
     });
     map.addLayer({
       id: 'st-dot',
@@ -362,7 +407,8 @@ export class TripMap {
         // ring in the provider's colour, so you can tell whose pickup point it is
         'circle-stroke-color': pColor('now'),
         'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 4, 1.4, 10, 2.2],
-        'circle-stroke-opacity': 0.95,
+        'circle-opacity': 0,
+        'circle-stroke-opacity': 0,
       },
     });
     if (this.hasGlyphs) {
@@ -382,7 +428,7 @@ export class TripMap {
             'text-max-width': 12,
             'symbol-sort-key': ['*', -1, ['get', 'out']],
           },
-          paint: { 'text-color': color, 'text-halo-color': 'rgba(12, 14, 18, 0.92)', 'text-halo-width': 1.5 },
+          paint: { 'text-color': color, 'text-halo-color': 'rgba(12, 14, 18, 0.92)', 'text-halo-width': 1.5, 'text-opacity': 0 },
         });
       map.addLayer(label('st-label-hub', 0, ['>=', ['get', 'out'], 3], [11.5, 13.5], COLORS.ink));
       map.addLayer(label('st-label', 5.6, ['<', ['get', 'out'], 3], [10.5, 12.5], ['case', ['>', ['get', 'out'], 0], COLORS.ink, '#9aa1ab']));
@@ -712,8 +758,16 @@ export class TripMap {
       h('span', { class: 'ptag', 'data-provider': top.provider }, PROVIDERS[top.provider].name),
       h('strong', null, `${top.from.place} → ${top.to.place}`),
       h('span', null, `${plural(top.carCount, 'car', 'cars')}, ${top.status === 'now' ? (top.expiresSoon ? 'available now, ending soon' : 'available now') : `from ${fmtWhen(top.earliestFrom)}`}`),
+      this.tooltipFacts(top),
       corridors.length > 1 ? h('span', { class: 'muted' }, `${plural(corridors.length - 1, 'more route', 'more routes')} here. Click to choose.`) : null,
     ]);
+  }
+
+  /** "219 km · 2 h 29 min · Renault Austral", as far as it is known. */
+  private tooltipFacts(c: Corridor) {
+    const drive = driveOf(c, this.handlers.roadOf(c));
+    const facts = [drive.km != null ? fmtKm(drive.km) : null, drive.min != null ? fmtMinutes(drive.min) : null, modelsLine(c.cars) || null].filter(Boolean);
+    return facts.length ? h('span', { class: 'tip-facts' }, facts.join(' · ')) : null;
   }
 
   private clearHover() {
@@ -795,6 +849,7 @@ export class TripMap {
     if (this.selectedIdx != null) this.map.setFeatureState({ source: 'corridors', id: this.selectedIdx }, { selected: false });
     this.selectedIdx = id ? (this.indexOf.get(id) ?? null) : null;
     if (this.selectedIdx != null) this.map.setFeatureState({ source: 'corridors', id: this.selectedIdx }, { selected: true });
+    if (!this.shown) return; // still invisible: reveal() paints them
     // Dim everything else while one route is selected
     for (const [layer, base] of Object.entries(BASE_LAYERS)) {
       this.map.setPaintProperty(layer, 'line-opacity', id ? ['case', ['==', ['get', 'id'], id], base, base * 0.22] : base);
@@ -806,6 +861,7 @@ export class TripMap {
   // ---------- "ends soon" pulse ----------
 
   private paintPulse(level: number) {
+    if (!this.shown) return;
     const id = this.selectedId;
     this.map.setPaintProperty('cor-pulse', 'line-opacity', id ? ['case', ['==', ['get', 'id'], id], level, level * 0.15] : level);
   }
@@ -826,6 +882,8 @@ export class TripMap {
       if (ts - last > 80) {
         // ~1.8 s breathing cycle, repainted ~12 times a second (cheap, and only while such trips are on screen)
         this.paintPulse(0.12 + 0.48 * (0.5 + 0.5 * Math.sin((ts / 1800) * 2 * Math.PI)));
+        // the light around pick-up points with a car to take breathes too, more slowly
+        if (this.shown) this.map.setPaintProperty('st-glow', 'circle-opacity', GLOW_OPACITY * (0.7 + 0.6 * (0.5 + 0.5 * Math.sin((ts / 3400) * 2 * Math.PI))));
         last = ts;
       }
       return true;
@@ -944,6 +1002,48 @@ export class TripMap {
     this.select(this.selectedId && this.corridors.has(this.selectedId) ? this.selectedId : null);
     this.hasExpiring = corridors.some((c) => c.expiresSoon && c.rank === 0);
     this.startPulse();
+    if (!this.shown && corridors.length) this.reveal();
+  }
+
+  /** The first trips fade in, layer by layer (see INTRO). With reduced motion they simply appear. */
+  private reveal() {
+    const map = this.map;
+    const layers = INTRO.filter(([layer]) => map.getLayer(layer));
+    const still = prefersReducedMotion();
+    for (const [layer, prop, delay] of layers) map.setPaintProperty(layer, `${prop}-transition`, { duration: still ? 0 : INTRO_MS, delay: still ? 0 : delay });
+    // a moment for the lines to be built, so the fade starts when there is something to see
+    window.setTimeout(
+      () => {
+        this.shown = true;
+        this.select(this.selectedId);
+        map.setPaintProperty('st-glow', 'circle-opacity', GLOW_OPACITY);
+        map.setPaintProperty('st-dot', 'circle-opacity', 1);
+        map.setPaintProperty('st-dot', 'circle-stroke-opacity', 0.95);
+        for (const id of ['st-label-hub', 'st-label']) if (map.getLayer(id)) map.setPaintProperty(id, 'text-opacity', 1);
+        // afterwards, dimming and undimming should be quick again
+        window.setTimeout(() => {
+          for (const [layer, prop] of layers) map.setPaintProperty(layer, `${prop}-transition`, { duration: 300, delay: 0 });
+        }, INTRO_MS + 800);
+      },
+      still ? 0 : 140,
+    );
+  }
+
+  // ---------- pick-up and drop-off of the selected trip ----------
+
+  /** Mark where the selected trip starts and ends, with a small tag over each dot. */
+  setPins(c: Corridor | null) {
+    const key = c ? `${c.id}|${c.from.lon},${c.from.lat}|${c.to.lon},${c.to.lat}` : '';
+    if (key === this.pinsFor) return; // called on every refresh; only a newly selected trip drops new pins
+    this.pinsFor = key;
+    this.pins.forEach((p) => p.remove());
+    this.pins = [];
+    if (!c) return;
+    const pin = (kind: 'from' | 'to', text: string, s: Station) => {
+      const el = h('div', { class: `pin pin-${kind}`, 'data-provider': c.provider }, h('span', { class: 'pin-ring', 'aria-hidden': 'true' }), h('span', { class: 'pin-tag' }, text));
+      return new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([s.lon, s.lat]).addTo(this.map);
+    };
+    this.pins = [pin('from', 'Pick up', c.from), pin('to', 'Drop off', c.to)];
   }
 
   fitCorridor(c: Corridor, shapes: Shapes) {

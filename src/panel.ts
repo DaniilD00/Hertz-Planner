@@ -1,6 +1,8 @@
 import { KIND_LABEL } from './carinfo';
 import { h, plural } from './dom';
-import { fmtHours, fmtMinutes, fmtSpan, fmtTime, fmtWhen, TZ, WEEKDAYS, weekdayIndex } from './format';
+import { driveOf, groupCars, marginsOf, type Drive, type Road } from './facts';
+import { fmtHours, fmtKm, fmtMinutes, fmtSpan, fmtTime, fmtVia, fmtWhen, openState, TZ, WEEKDAYS, weekdayIndex } from './format';
+import { icon, type IconName } from './icons';
 import { haversineKm, transitLink, type Place, type PlanMatch } from './plan';
 import { stationHeading, stationLabel } from './normalize';
 import { PROVIDERS } from './providers';
@@ -21,6 +23,11 @@ export interface PanelHandlers {
   onSelectStation(code: string): void;
 }
 
+/** A link that opens the map with this trip selected. */
+export function tripUrl(id: string): string {
+  return `${location.origin}${location.pathname}#trip=${encodeURIComponent(id)}`;
+}
+
 function closeButton(onClose: () => void) {
   return h('button', { type: 'button', class: 'icon-btn panel-close', 'aria-label': 'Close details', onclick: onClose }, '×');
 }
@@ -35,41 +42,120 @@ function statusLine(c: Corridor, now: Date) {
 
 const providerTag = (c: { provider: Corridor['provider'] }) => h('span', { class: 'ptag', 'data-provider': c.provider }, PROVIDERS[c.provider].name);
 
+const mapsPoint = (s: { lat: number; lon: number }) => `${s.lat.toFixed(5)},${s.lon.toFixed(5)}`;
+
+/** One number with its label: the trip at a glance. */
+function fact(name: IconName, value: string, label: string, tone = '') {
+  return h('div', { class: `fact${tone ? ` ${tone}` : ''}` }, icon(name), h('strong', null, value), h('span', null, label));
+}
+
+/** Share the trip (phones open their share sheet; elsewhere the link is copied). */
+function shareButton(c: Corridor) {
+  const label = h('span', null, 'Share');
+  const btn = h('button', { type: 'button', class: 'btn-action' }, icon('share'), label);
+  btn.addEventListener('click', async () => {
+    const url = tripUrl(c.id);
+    const title = `Free car trip: ${c.from.place} → ${c.to.place}`;
+    try {
+      if (navigator.share && window.matchMedia('(pointer: coarse)').matches) {
+        await navigator.share({ title, url });
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      label.textContent = 'Link copied';
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return; // the share sheet was closed
+      label.textContent = 'Couldn’t copy';
+    }
+    btn.classList.add('flash');
+    window.setTimeout(() => {
+      label.textContent = 'Share';
+      btn.classList.remove('flash');
+    }, 2200);
+  });
+  return btn;
+}
+
 /**
- * @param road distance and time of the road shape, used when the provider doesn't give its own estimate
+ * @param road distance, time and main roads of the looked-up road, used when the provider doesn't give its own estimate
+ * @param fresh the panel was just opened for this trip, so its parts animate in (not on every refresh)
  */
 export function renderCorridorPanel(
   el: HTMLElement,
   c: Corridor,
   now: Date,
   handlers: PanelHandlers,
-  focus = true,
+  fresh = true,
   plan: PanelPlan | null = null,
-  road: { km?: number; min?: number } | null = null,
+  road: Road | null = null,
 ) {
   const meta = PROVIDERS[c.provider];
-  const km = c.estKm ?? road?.km ?? null;
-  const min = c.estMin ?? road?.min ?? null;
-  const drive = km != null ? `About ${km} km${min != null ? `, ${fmtMinutes(min)} of driving` : ''}.` : '';
+  const drive = driveOf(c, road);
+  const via = fmtVia(road?.via);
   // One booking link for the whole route if every car shares it (Hertz); otherwise each car gets its own (DriveBack)
   const urls = new Set(c.cars.map((x) => x.bookUrl));
   const sharedUrl = urls.size === 1 ? [...urls][0] : meta.site;
-  el.replaceChildren(
+  const groups = groupCars(c.cars);
+  const left = c.soonestExpiry.getTime() - now.getTime();
+  const opensIn = c.earliestFrom.getTime() - now.getTime();
+  const roadNote = via
+    ? `Fastest road: via ${via}.`
+    : drive.km == null
+      ? 'The road is being looked up: distance and driving time appear in a moment.'
+      : drive.fromRoad
+        ? 'Distance and time are for the fastest road.'
+        : '';
+  const head = h(
+    'div',
+    { class: 'panel-head', 'data-provider': c.provider },
+    closeButton(handlers.onClose),
+    providerTag(c),
+    h('p', { class: `panel-status status-${c.status}${c.expiresSoon ? ' expiring' : ''}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), statusLine(c, now)),
+    h('h2', { class: 'panel-title', tabindex: '-1' }, h('span', null, c.from.place), h('span', { class: 'arrow', 'aria-label': 'to' }, ' → '), h('span', null, c.to.place)),
+    // The trip as a line: pick-up on the left, drop-off on the right, in the colour of its line on the map
     h(
       'div',
-      { class: 'panel-head', 'data-provider': c.provider },
-      closeButton(handlers.onClose),
-      providerTag(c),
-      h('p', { class: `panel-status status-${c.status}${c.expiresSoon ? ' expiring' : ''}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), statusLine(c, now)),
-      h('h2', { class: 'panel-title', tabindex: '-1' }, h('span', null, c.from.place), h('span', { class: 'arrow', 'aria-label': 'to' }, ' → '), h('span', null, c.to.place)),
-      h('p', { class: 'panel-sub' }, `${c.from.short} to ${c.to.short}`),
-      h('p', { class: 'panel-meta' }, `${plural(c.carCount, 'car', 'cars')} on this route. ${drive}`),
+      { class: 'strip', 'aria-label': `${c.from.short} to ${c.to.short}` },
+      h('span', { class: 'strip-line', 'aria-hidden': 'true' }, h('i')),
+      h('span', { class: 'strip-end' }, h('span', { class: 'strip-label' }, 'Pick up'), h('span', { class: 'strip-name' }, c.from.short)),
+      h('span', { class: 'strip-end strip-to' }, h('span', { class: 'strip-label' }, 'Drop off'), h('span', { class: 'strip-name' }, c.to.short)),
     ),
-    ...(plan ? [renderTripPlan(c, plan)] : []),
+    h(
+      'div',
+      { class: 'facts' },
+      fact('road', drive.km != null ? fmtKm(drive.km) : '–', 'Distance'),
+      fact('clock', drive.min != null ? fmtMinutes(drive.min) : '–', 'Driving'),
+      fact('car', String(c.carCount), c.carCount === 1 ? 'Car' : 'Cars'),
+      c.status === 'now' ? fact('hourglass', fmtSpan(left), 'Left to pick up', c.expiresSoon ? 'warn' : '') : fact('hourglass', fmtSpan(opensIn), 'Until it opens'),
+    ),
+    roadNote ? h('p', { class: 'panel-via' }, roadNote) : null,
+    h(
+      'div',
+      { class: 'panel-actions' },
+      h(
+        'a',
+        {
+          class: 'btn-action',
+          href: `https://www.google.com/maps/dir/?api=1&origin=${mapsPoint(c.from)}&destination=${mapsPoint(c.to)}&travelmode=driving`,
+          target: '_blank',
+          rel: 'noopener noreferrer',
+        },
+        icon('directions'),
+        h('span', null, 'Driving directions'),
+      ),
+      shareButton(c),
+    ),
+  );
+  setLineVars(head, c.provider, c.shade);
+  el.classList.toggle('fresh', fresh);
+  el.replaceChildren(
+    head,
+    ...(plan ? [renderTripPlan(c, plan, drive)] : []),
     h(
       'section',
       { class: 'panel-section', 'aria-label': 'Cars', 'data-provider': c.provider },
-      h('ol', { class: 'cars' }, c.cars.map((car) => h('li', null, renderCar(car, now, handlers, c, urls.size > 1)))),
+      h('h3', { class: 'section-title' }, groups.length === c.carCount ? plural(c.carCount, 'car', 'cars') : `${plural(c.carCount, 'car', 'cars')}, ${plural(groups.length, 'kind', 'kinds')}`),
+      h('ol', { class: 'cars' }, groups.map((g) => h('li', null, renderCar(g.car, g.count, now, handlers, c, urls.size > 1, drive)))),
       meta.notes.length ? h('ul', { class: 'provider-notes' }, meta.notes.map((n) => h('li', null, n))) : null,
     ),
     h(
@@ -81,18 +167,20 @@ export function renderCorridorPanel(
     h(
       'div',
       { class: 'panel-foot', 'data-provider': c.provider },
-      h('a', { class: 'btn-primary', href: sharedUrl, target: '_blank', rel: 'noopener noreferrer' }, urls.size === 1 ? meta.bookLabel : `Open ${meta.siteLabel}`),
+      h('a', { class: 'btn-primary', href: sharedUrl, target: '_blank', rel: 'noopener noreferrer' }, h('span', null, urls.size === 1 ? meta.bookLabel : `Open ${meta.siteLabel}`), icon('external')),
       h('p', { class: 'muted small' }, `${meta.bookNote} Bookings can’t be made from this map.`),
     ),
   );
-  if (focus) (el.querySelector('.panel-title') as HTMLElement | null)?.focus({ preventScroll: true });
+  if (fresh) {
+    el.scrollTop = 0;
+    (el.querySelector('.panel-title') as HTMLElement | null)?.focus({ preventScroll: true });
+  }
 }
 
-const kmText = (n: number) => `${n < 10 ? n.toFixed(1).replace(/\.0$/, '') : Math.round(n)} km`;
 const placeName = (p: Place) => (p.label === 'My location' ? 'where you are' : p.label);
 
 /** Step-by-step: get to the car by train or bus, drive, then continue to where you're going. */
-function renderTripPlan(c: Corridor, plan: PanelPlan) {
+function renderTripPlan(c: Corridor, plan: PanelPlan, drive: Drive) {
   const { match: m, from, to } = plan;
   const steps: HTMLElement[] = [];
   const link = (a: { lat: number; lon: number }, b: { lat: number; lon: number }, text: string) =>
@@ -106,8 +194,8 @@ function renderTripPlan(c: Corridor, plan: PanelPlan) {
         ? 'Right by your starting point.'
         : 'Right by you.'
       : m.mode === 'route' && m.pickupAlongKm! >= 5
-        ? `About ${kmText(m.pickupAlongKm!)} into your trip${m.pickupKm >= 2 ? `, ${kmText(m.pickupKm)} off your route` : ''}. Roughly ${kmText(near)} from ${placeName(from)} as the crow flies.`
-        : `About ${kmText(near)} from ${placeName(from)} as the crow flies.`;
+        ? `About ${fmtKm(m.pickupAlongKm!)} into your trip${m.pickupKm >= 2 ? `, ${fmtKm(m.pickupKm)} off your route` : ''}. Roughly ${fmtKm(near)} from ${placeName(from)} as the crow flies.`
+        : `About ${fmtKm(near)} from ${placeName(from)} as the crow flies.`;
     steps.push(
       h(
         'li',
@@ -121,9 +209,9 @@ function renderTripPlan(c: Corridor, plan: PanelPlan) {
 
   const carText =
     m.mode === 'route' && m.carKm != null
-      ? `The car covers about ${kmText(m.carKm)} of your ${plan.totalKm ? kmText(plan.totalKm) : ''} trip${plan.byRoad ? '' : ' (straight-line estimate)'}.`
-      : c.estKm != null
-        ? `About ${c.estKm} km and ${fmtMinutes(c.estMin)} of driving.`
+      ? `The car covers about ${fmtKm(m.carKm)} of your ${plan.totalKm ? fmtKm(plan.totalKm) : ''} trip${plan.byRoad ? '' : ' (straight-line estimate)'}.`
+      : drive.km != null
+        ? `About ${fmtKm(drive.km)}${drive.min != null ? ` and ${fmtMinutes(drive.min)}` : ''} of driving.`
         : `Drive the ${PROVIDERS[c.provider].short} car to its drop-off.`;
   steps.push(h('li', { class: 'leg leg-drive' }, h('p', { class: 'leg-title' }, `Drive to ${c.to.short}`), h('p', { class: 'leg-detail' }, carText)));
 
@@ -134,7 +222,7 @@ function renderTripPlan(c: Corridor, plan: PanelPlan) {
         'li',
         { class: 'leg leg-transit' },
         h('p', { class: 'leg-title' }, left < 1 ? `You're at ${to.label}` : `Continue to ${to.label}`),
-        h('p', { class: 'leg-detail' }, left < 1 ? 'The drop-off is right by your destination.' : `About ${kmText(left)} from the drop-off as the crow flies.`),
+        h('p', { class: 'leg-detail' }, left < 1 ? 'The drop-off is right by your destination.' : `About ${fmtKm(left)} from the drop-off as the crow flies.`),
         left < 1 ? null : link(c.to, to, 'Train and bus directions'),
       ),
     );
@@ -150,7 +238,8 @@ function renderTripPlan(c: Corridor, plan: PanelPlan) {
 
 const haversine = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => haversineKm(a.lat, a.lon, b.lat, b.lon);
 
-function renderCar(car: CarOffer, now: Date, handlers: PanelHandlers, c: Corridor, ownLink: boolean) {
+/** `count`: how many separate cars on this route share exactly these details. */
+function renderCar(car: CarOffer, count: number, now: Date, handlers: PanelHandlers, c: Corridor, ownLink: boolean, drive: Drive) {
   const meta = PROVIDERS[car.provider];
   const chips = [
     car.kind !== 'unknown' ? h('span', { class: `chip kind-${car.kind}` }, KIND_LABEL[car.kind]) : null,
@@ -160,15 +249,20 @@ function renderCar(car: CarOffer, now: Date, handlers: PanelHandlers, c: Corrido
   ];
   const opensIn = car.availableFrom.getTime() - now.getTime();
   const endsIn = car.offerExpires.getTime() - now.getTime();
+  const margins = marginsOf(car, drive);
+  const spare = (n: number | null, text: (n: number) => string) => (n == null ? null : h('span', { class: `rel${n < 0 ? ' warn' : ''}` }, n < 0 ? 'less than the fastest road needs' : `${text(n)} to spare`));
   const limits = [
-    car.maxKm != null ? h('div', null, h('dt', null, 'Max distance'), h('dd', null, `${car.maxKm} km`)) : null,
-    car.maxMin != null ? h('div', null, h('dt', null, 'Max driving time'), h('dd', null, fmtMinutes(car.maxMin))) : null,
+    car.maxKm != null ? h('div', null, h('dt', null, 'Max distance'), h('dd', null, `${car.maxKm} km`, spare(margins.spareKm, (n) => `${n} km`))) : null,
+    car.maxMin != null ? h('div', null, h('dt', null, 'Max driving time'), h('dd', null, fmtMinutes(car.maxMin), spare(margins.spareMin, (n) => fmtMinutes(n)))) : null,
     ...car.terms.map((t) => h('div', null, h('dt', null, t.label), h('dd', null, t.value))),
   ].filter((x): x is HTMLDivElement => !!x);
+  // The latest you can set off and still hand the car back in time (only when there is a return deadline)
+  const start = margins.latestStart;
+  const tooLate = !!start && start.getTime() < Math.max(now.getTime(), car.availableFrom.getTime());
   return h(
     'article',
     { class: `car status-${car.status}` },
-    h('h3', { class: 'car-model' }, car.modelLabel),
+    h('h3', { class: 'car-model' }, h('span', null, car.modelLabel), count > 1 ? h('span', { class: 'car-count', title: `${count} cars with exactly these details` }, `× ${count}`) : null),
     h('div', { class: 'chips' }, chips),
     renderTimeline(car, now),
     h(
@@ -177,6 +271,14 @@ function renderCar(car: CarOffer, now: Date, handlers: PanelHandlers, c: Corrido
       h('div', null, h('dt', null, 'Available from'), h('dd', null, fmtWhen(car.availableFrom, now), h('span', { class: 'rel' }, opensIn > 0 ? `in ${fmtSpan(opensIn)}` : 'open now'))),
       h('div', null, h('dt', null, meta.expiresLabel), h('dd', null, fmtWhen(car.offerExpires, now), h('span', { class: 'rel' }, `${fmtSpan(endsIn)} left`))),
       car.returnBy ? h('div', null, h('dt', null, 'Return by'), h('dd', null, fmtWhen(car.returnBy, now))) : null,
+      start
+        ? h(
+            'div',
+            null,
+            h('dt', null, 'Set off by'),
+            h('dd', null, fmtWhen(start, now), h('span', { class: `rel${tooLate ? ' warn' : ''}` }, tooLate ? 'the drive may no longer fit before the return' : `to return it in time (${fmtMinutes(drive.min)} drive)`)),
+          )
+        : null,
     ),
     limits.length ? h('dl', { class: 'limits' }, limits) : null,
     car.notes.length ? h('p', { class: 'note' }, `Note from ${meta.short}: `, h('q', null, car.notes.join('; '))) : null,
@@ -184,7 +286,7 @@ function renderCar(car: CarOffer, now: Date, handlers: PanelHandlers, c: Corrido
       ? h(
           'p',
           { class: 'shared' },
-          'This car is also offered to ',
+          count > 1 ? 'These cars are also offered to ' : 'This car is also offered to ',
           car.alsoOfferedTo.map((s, i) => [
             i ? (i === car.alsoOfferedTo.length - 1 ? ' and ' : ', ') : '',
             h('button', { type: 'button', class: 'link', onclick: () => handlers.onSelectCorridor(`${c.from.code}>${s.code}`) }, stationLabel(s)),
@@ -246,6 +348,13 @@ function precisionNote(s: Station) {
   );
 }
 
+/** "Open now, closes 18:00" with a lit dot, or "Closed now, opens tomorrow 07:00". */
+function openLine(s: Station, now: Date) {
+  const state = openState(s.hours, now);
+  if (!state) return null;
+  return h('p', { class: `open-state${state.open ? ' open' : ''}` }, h('span', { class: 'dot', 'aria-hidden': 'true' }), state.text);
+}
+
 function renderStation(label: string, s: Station, now: Date, handlers: PanelHandlers) {
   const today = weekdayIndex(now);
   const heading = stationHeading(s);
@@ -270,11 +379,12 @@ function renderStation(label: string, s: Station, now: Date, handlers: PanelHand
     'div',
     { class: 'station' },
     h('p', { class: 'station-label' }, label),
-    h('h3', null, h('button', { type: 'button', class: 'link station-name', onclick: () => handlers.onSelectStation(s.code) }, heading.title)),
+    h('h3', null, h('button', { type: 'button', class: 'link station-name', title: 'Show only the trips to and from here', onclick: () => handlers.onSelectStation(s.code) }, heading.title)),
     heading.sub ? h('p', { class: 'muted' }, heading.sub) : null,
     precisionNote(s),
+    openLine(s, now),
+    hours ? h('p', { class: 'muted' }, `Today: ${fmtHours(hours[today] ?? null)}`) : null,
     s.phone ? h('p', null, h('a', { href: `tel:${s.phone.replace(/[^\d+]/g, '')}` }, s.phone)) : null,
-    hours ? h('p', null, `Open today: ${fmtHours(hours[today] ?? null)}`) : null,
     s.kiosk ? h('p', { class: 'kiosk' }, 'Self-service kiosk: you can get the key outside opening hours.') : null,
     hours || info.length
       ? h(
@@ -306,7 +416,7 @@ export function renderStationPanel(
   incoming: Corridor[],
   now: Date,
   handlers: PanelHandlers & { onShowAll(): void },
-  focus = true,
+  fresh = true,
 ) {
   const row = (c: Corridor, other: Station) =>
     h(
@@ -324,6 +434,7 @@ export function renderStationPanel(
         c.shade,
       ),
     );
+  el.classList.toggle('fresh', fresh);
   el.replaceChildren(
     h(
       'div',
@@ -346,7 +457,10 @@ export function renderStationPanel(
       : []),
     h('section', { class: 'panel-section stations' }, renderStationDetails(s, now)),
   );
-  if (focus) (el.querySelector('.panel-title') as HTMLElement | null)?.focus({ preventScroll: true });
+  if (fresh) {
+    el.scrollTop = 0;
+    (el.querySelector('.panel-title') as HTMLElement | null)?.focus({ preventScroll: true });
+  }
 }
 
 function renderStationDetails(s: Station, now: Date) {
@@ -356,6 +470,7 @@ function renderStationDetails(s: Station, now: Date) {
     'div',
     { class: 'station' },
     precisionNote(s),
+    openLine(s, now),
     s.phone ? h('p', null, h('a', { href: `tel:${s.phone.replace(/[^\d+]/g, '')}` }, s.phone)) : null,
     s.kiosk ? h('p', { class: 'kiosk' }, 'Self-service kiosk: you can get the key outside opening hours.') : null,
     hours

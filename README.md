@@ -17,6 +17,16 @@ A dark, interactive map of free one-way car trips ("relocation" trips) in Sweden
 - Pick-up points are white dots ringed in the site's colour. Hertz gives exact coordinates; for DriveBack and Drive4Free the street address is looked up on the map, and the details panel says when a position is only approximate (for example when just the town is known).
 - Click a road for every car on it: model, electric/hybrid/fuel, automatic or manual, van or estate, warnings like summer tyres, a timeline of the pickup window, and the site's terms. Click a station to see only the trips to and from it.
 - The **Book** button opens the trip on the site it came from. DriveBack links go straight to that trip. Booking always happens on the site, with your own account. The map never books anything.
+- The button under the zoom buttons zooms back out to all the trips in the list.
+
+## What you see about a trip
+
+- **In the list:** how far and how long the drive is and which car it is, under the usual "available now, ends in…" line. Routes that weren't there a moment ago slide in.
+- **In the details panel:** four numbers at a glance (distance, driving time, cars, time left to pick up), the main roads the fastest route takes ("via E18 and road 70"), and a line from pick-up to drop-off in the colour the trip has on the map. Cars that are identical in every way are shown once with a count ("× 3") instead of three times.
+- **Per car:** how much room the site's limits leave ("263 km max, 44 km to spare"), and the latest you can set off and still return the car in time ("Set off by today 21:16").
+- **Per station:** whether it is open right now and when that changes ("Closed now, opens tomorrow 07:00").
+- **Driving directions** opens the drive in Google Maps. **Share** copies a link that opens the map with that trip selected (on a phone it opens the share sheet). The address bar carries the same link while a trip is open.
+- On the map, the selected trip gets a **Pick up** and a **Drop off** tag, and the route under your pointer lights up in its own colour.
 
 ## Filters and alerts
 
@@ -25,6 +35,17 @@ A dark, interactive map of free one-way car trips ("relocation" trips) in Sweden
 - **More filters:** car type (electric, hybrid, petrol/diesel), automatic only, hide summer tyres, Sweden/Norway, and "I can leave between…".
 - **Alerts (bell):** turn it on and the map notifies you when a new trip appears that matches your filters and trip plan. It checks every 3 minutes while the tab is open. If notifications are blocked, new trips show up as a message on the page and a count in the tab title.
 - Trips that appeared since your last visit get a **New** badge.
+- **Try:** the towns with the most cars to pick up, one click each, shown until you plan a trip.
+
+## Getting current trips
+
+Trips get booked quickly, so the map asks for fresh ones whenever you show you care:
+
+- **The refresh button** asks all three sites again and tells you what changed ("2 new trips and 1 trip is gone").
+- **A new search** (picking a From or To, swapping them, a "Try" town) does the same while your road is being looked up.
+- Besides that the map checks by itself every few minutes, and when you come back to the tab.
+
+On your own computer (`start.bat`) that is all there is to it: the answer is seconds old. The website needs one more step, described under [Live version](#live-version).
 
 ## Plan a trip
 
@@ -46,14 +67,27 @@ Clicking a trip shows **Your trip** as numbered steps, draws the train/bus legs 
 
 The map also runs on GitHub Pages: **<https://daniild00.github.io/Hertz-planner/>**
 
-GitHub Pages only hosts files, and the three sites don't let a web page read their trips directly, so a scheduled GitHub Action ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)) does the server's job:
+GitHub Pages only hosts files, and Hertz Freerider (most of the trips) doesn't let a web page read its trips directly, so a GitHub Action ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)) does the server's job:
 
-- About every 10 minutes (GitHub often starts scheduled runs a few minutes late) it runs [`scripts/snapshot.mjs`](scripts/snapshot.mjs), which uses the same site adapters as the local server to fetch the trips, look up addresses and road shapes, and write `data/trips.json` and `data/shapes.json`.
-- It then builds the site without a server (`npm run build:pages`) and publishes it. Addresses, road shapes and each site's last good answer are kept between runs in the Actions cache, so each run only looks up what is new.
+- It runs [`scripts/snapshot.mjs`](scripts/snapshot.mjs), which uses the same site adapters as the local server to fetch the trips, look up addresses and road shapes, and write `data/trips.json` and `data/shapes.json`.
+- It then builds the site without a server (`npm run build:pages`) and publishes it. Addresses, road shapes and each site's last good answer are kept between runs in the Actions cache, so each run only looks up what is new. A run takes about a minute.
 - In the browser, place search (Photon, with Nominatim as a backup) and the road for your trip plan (OSRM) are asked directly, since those services allow it.
-- If a site doesn't answer, its trips from the last run are shown for up to a day, with the same note as the local version. If the update is more than 45 minutes late, the page says so. If every site fails, the map that's already live stays as it is.
+- If a site doesn't answer, its trips from the last run are shown for up to a day, with the same note as the local version. If every site fails, the map that's already live stays as it is.
 
-The local version below checks the sites every 2.5 minutes, so it's still the quickest way to catch a new trip. To update the live map straight away, open the repo's **Actions** tab, pick **Update the map** and press **Run workflow**. GitHub pauses scheduled runs in a repo that has had no activity for 60 days; pressing **Enable workflow** on the same page starts them again.
+**How old are the trips?** The Action is scheduled for every 10 minutes, but GitHub starts scheduled runs when it has room, and for this repo that has meant several hours apart. The page always says when the trips were checked, looks for a newer batch every minute, and warns when they are more than 20 minutes old.
+
+### Current trips whenever you ask
+
+The only way to get current trips onto the website sooner is to start the Action, and GitHub only lets the repository's owner do that. So the owner can connect the page once, and after that:
+
+- the **refresh button**, every **new trip search**, and **opening the page** with old trips start the Action;
+- the page shows the wait ("Checking Hertz, DriveBack and Drive4Free…") and swaps in the current trips as soon as they are published, about a minute later, with a note of what changed.
+
+To connect: press **Get current trips** next to "Checked … ago" and follow the three steps. It asks for a GitHub token that can do one thing only, start and stop Actions in this repository ("Actions: Read and write", with repository access limited to this repo). The token is saved in that browser only, is only ever sent to api.github.com, and **Disconnect** in the same dialog removes it. Each browser or phone you use is connected separately; visitors who aren't connected simply see the published trips and how old they are.
+
+Without connecting you can still update the live map by hand: open the repo's **Actions** tab, pick **Update the map** and press **Run workflow**. GitHub pauses scheduled runs in a repo that has had no activity for 60 days; pressing **Enable workflow** on the same page starts them again.
+
+The local version below asks the sites itself, so its trips are seconds old without any of this.
 
 ## Run it (Windows)
 
@@ -72,12 +106,12 @@ drive4free.io      ─┘     one common format, cached;
                           addresses and road shapes saved in cache/
 ```
 
-- **Why a local server?** None of the sites allow other websites to read their data from the browser (no CORS headers), so the server fetches it and passes it on. Each site is asked at most every 2.5 minutes while the map is open (the refresh button asks again if the last answer is over 30 seconds old). If one site is slow or down, the others still show.
+- **Why a local server?** Hertz Freerider and Drive4Free don't allow other websites to read their data from the browser (no CORS headers), so the server fetches it and passes it on. Each site is asked every 2.5 minutes while the map is open, and again right away when you press refresh or search for a trip (unless it answered within the last 10 seconds). If one site is slow or down, the others still show.
 - **One format:** each site has a small adapter in `server/providers/` that turns its feed into the same stations and offers. Station ids carry the site (`hertz:SWJKG61`, `driveback:823`, `drive4free:halmstad`).
 - **Times:** everything is shown in Swedish time. Hertz sends UTC without a `Z`; DriveBack sends Swedish wall-clock time *with* a `Z` (their own pages show `13:00:00Z` as 13:00); Drive4Free sends real UTC. `server/util.mjs` handles all three.
 - **Addresses:** DriveBack and Drive4Free give street addresses (DriveBack also gives the town centre). Each address is looked up once with Photon (Nominatim as a backup), checked against the town so a same-named street elsewhere can't win, and saved in `cache/addresses.json`.
 - **Counting cars:** one car can be listed for several destinations (Hertz's `transportOfferId`, DriveBack's destinations list). Booking one removes the others, so car counts use distinct cars and the details panel shows "also offered to…".
-- **Roads:** every route is drawn along the fastest car route from OSRM, the routing engine behind OpenStreetMap's directions. Each pick-up→drop-off pair is looked up once and kept in `cache/geometry.json`. Lookups run one per second (the free servers' rule); available-now routes go first, and a route you click jumps the queue. Google's Directions API would need a paid key, and its terms don't allow showing or storing its routes on a non-Google map.
+- **Roads:** every route is drawn along the fastest car route from OSRM, the routing engine behind OpenStreetMap's directions, which also gives the distance, the driving time and the main roads for sites that don't state them. Each pick-up→drop-off pair is looked up once and kept in `cache/geometry.json`. Lookups run one per second (the free servers' rule); available-now routes go first, and a route you click jumps the queue. Google's Directions API would need a paid key, and its terms don't allow showing or storing its routes on a non-Google map.
 
 | File | What it does |
 |---|---|
@@ -87,21 +121,23 @@ drive4free.io      ─┘     one common format, cached;
 | `server/geo-core.mjs` | Place search and routing helpers shared by the server and the browser |
 | `server.mjs` | Serves the built site and the API (`npm start`) |
 | `scripts/snapshot.mjs` | Makes `trips.json` and `shapes.json` for the GitHub Pages version |
-| `.github/workflows/deploy.yml` | Updates and publishes the GitHub Pages version every 10 minutes |
+| `.github/workflows/deploy.yml` | Updates and publishes the GitHub Pages version, on a schedule and on demand |
 | `src/providers.ts` | Each site's name, colours and wording |
 | `src/normalize.ts` | Turns the feed into routes, cars and stations |
 | `src/map.ts` | MapLibre layers, styling, hover and click, animations |
 | `src/buffer.ts` | The "within R km of my road" area as a real polygon |
 | `src/shades.ts` | Different shades for routes that overlap |
 | `src/panel.ts` | Trip and station details |
+| `src/facts.ts` | What is worked out about a trip: drive, spare distance, latest start, identical cars |
 | `src/list.ts` / `src/filters.ts` | Sidebar list, filters and sorting |
+| `src/live.ts` / `src/connect.ts` | Website only: starting the update on GitHub, and the dialog that connects a browser |
 
 ## Develop
 
 ```bash
 npm install
 npm run dev        # http://localhost:5173 with hot reload (the API runs inside Vite)
-npm test           # unit tests: site adapters, times, car counting, trip planning, address lookup
+npm test           # unit tests: site adapters, times, car counting, trip planning, trip facts, address lookup
 npm run build      # type-check and build into dist/
 npm start          # serve dist/ + the API on http://localhost:3000
 npm run snapshot   # fetch the trips into dist/data/ (what the GitHub Action does)

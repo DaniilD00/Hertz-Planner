@@ -14,9 +14,10 @@ import {
 /**
  * Two ways to run the map:
  *  - local (start.bat / npm start / npm run dev): a small server on your computer answers /api/…
- *  - GitHub Pages (`npm run build:pages`, Vite mode "pages"): no server. A scheduled GitHub Action publishes
- *    data/trips.json and data/shapes.json every ~10 minutes, and place search and your trip's road are asked
- *    straight from the browser (Photon, Nominatim and OSRM all allow that; the trip sites don't).
+ *  - GitHub Pages (`npm run build:pages`, Vite mode "pages"): no server. A GitHub Action publishes
+ *    data/trips.json and data/shapes.json, on a schedule and whenever the map's owner asks from the page (live.ts),
+ *    and place search and your trip's road are asked straight from the browser (Photon, Nominatim and OSRM all
+ *    allow that; Hertz Freerider doesn't, which is why the trips can't simply be fetched here).
  */
 export const STATIC = import.meta.env.MODE === 'pages';
 const DATA = `${import.meta.env.BASE_URL}data/`;
@@ -41,7 +42,10 @@ async function getJson<T>(url: string, who = STATIC ? 'The map data' : 'The loca
 let snapshot = ''; // which published snapshot the page has (GitHub Pages)
 let shapesFor = '';
 
-/** `fresh`: the refresh button, so the server asks the sites again unless it just did */
+/**
+ * `fresh`: the refresh button or a new trip search. The local server asks the sites again unless it did so within
+ * the last few seconds; the website re-reads the published trips, past every cache.
+ */
 export function fetchRoutes(fresh = false): Promise<RoutesResponse> {
   if (!STATIC) return getJson<RoutesResponse>(`/api/routes${fresh ? '?fresh=1' : ''}`);
   // GitHub Pages files are cached for up to 10 minutes; a new query string at most once a minute gets the latest

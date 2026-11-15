@@ -1,7 +1,7 @@
 {
   "name": "hertz-planner",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Dark interactive map of free one-way car trips in Sweden and Norway (Hertz Freerider, DriveBack, Drive4Free)",
   "type": "module",
   "scripts": {

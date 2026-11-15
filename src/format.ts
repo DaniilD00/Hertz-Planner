@@ -69,6 +69,49 @@ export function fmtHours(h: [string, string] | null | undefined): string {
   return `${h[0]}–${h[1]}`;
 }
 
+/** "8.5 km" under 10 km, whole kilometres above. */
+export function fmtKm(n: number): string {
+  return `${n < 10 ? n.toFixed(1).replace(/\.0$/, '') : Math.round(n)} km`;
+}
+
+/**
+ * The main roads of a route as the routing server names them ("70, E 18") in plain words: "road 70 and E18".
+ * Street names are kept as they are.
+ */
+export function fmtVia(via: string | null | undefined): string {
+  const roads: string[] = [];
+  for (const part of (via || '').split(/[,;]/)) {
+    const t = part.trim().replace(/\s+/g, ' ');
+    if (!t) continue;
+    const name = /^\d+[A-Za-z]?$/.test(t) ? `road ${t}` : /^[A-Za-z]{1,2} \d+[A-Za-z]?$/.test(t) ? t.replace(' ', '') : t;
+    if (!roads.includes(name)) roads.push(name);
+  }
+  if (roads.length <= 1) return roads[0] ?? '';
+  return `${roads.slice(0, -1).join(', ')} and ${roads[roads.length - 1]}`;
+}
+
+/**
+ * Whether a pick-up point is open right now, and when that changes: "Open now, closes 18:00",
+ * "Closed now, opens tomorrow 07:00". `hours` is Monday first, in Swedish time. Null when no hours are known.
+ */
+export function openState(hours: ([string, string] | null)[] | null | undefined, now: Date = new Date()): { open: boolean; text: string } | null {
+  if (!hours || !hours.some(Boolean)) return null;
+  const today = weekdayIndex(now);
+  const t = fmtTime(now);
+  const h = hours[today];
+  if (h) {
+    const overnight = h[1] <= h[0]; // closes at or after midnight
+    if (t >= h[0] && (overnight || t < h[1])) return { open: true, text: `Open now, closes ${h[1]}` };
+    if (t < h[0]) return { open: false, text: `Closed now, opens ${h[0]}` };
+  }
+  for (let i = 1; i <= 7; i++) {
+    const day = (today + i) % 7;
+    const next = hours[day];
+    if (next) return { open: false, text: `Closed now, opens ${i === 1 ? 'tomorrow' : WEEKDAYS[day]} ${next[0]}` };
+  }
+  return { open: false, text: 'Closed' };
+}
+
 // ---------- Swedish calendar days (for "today", "tomorrow", "this weekend") ----------
 
 const partsFmt = new Intl.DateTimeFormat('en-US', {

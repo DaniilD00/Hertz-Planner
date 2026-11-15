@@ -1,10 +1,12 @@
 // Local API used by both `npm run dev` (Vite middleware) and `npm start` (server.mjs).
 //
 //   GET /api/routes[?fresh=1]       Trips from every provider (Hertz Freerider, DriveBack, Drive4Free) in one common
-//                                   format. Each provider is cached for 2.5 minutes (30 s with fresh=1, the refresh
-//                                   button); if one is down its last trips are kept.
-//   GET /api/geometry?since=&want=  Road shapes per pickup→drop-off pair. Each pair is looked up ONCE (fastest car route,
-//                                   from OSRM / OpenStreetMap) and then kept forever in cache/geometry.json.
+//                                   format. Each provider is cached for 2.5 minutes. With fresh=1 (the refresh button,
+//                                   or a new trip search) every site is asked again right away, unless it answered
+//                                   within the last 10 seconds. If a site is down its last trips are kept.
+//   GET /api/geometry?since=&want=  Road shapes per pickup→drop-off pair, with distance, driving time and main roads.
+//                                   Each pair is looked up ONCE (fastest car route, from OSRM / OpenStreetMap) and
+//                                   then kept forever in cache/geometry.json.
 //   GET /api/geocode?q=             Place search for the From / To boxes (Photon, Nominatim fallback), cached.
 //   GET /api/route?from=&to=        Fastest road route between two points (lon,lat), for trip planning; cached.
 //
@@ -17,16 +19,16 @@ import { PROVIDERS } from './providers/index.mjs';
 import { jsonStore, sleep } from './util.mjs';
 
 const PROVIDER_TTL_MS = 150 * 1000; // a little under the page's 3-minute refresh, so each refresh gets new trips
-const FRESH_MIN_MS = 30 * 1000; // refresh button: ask a site again once its last answer is older than this
+const FRESH_MIN_MS = 10 * 1000; // refresh button or new search: ask a site again unless it answered this recently
 const PROVIDER_RETRY_MS = 60 * 1000; // after a failure, wait this long before asking that site again
 const ROUTES_WAIT_MS = Number(process.env.ROUTES_WAIT_MS) || 8000; // answer with what's ready after this long at most
 const ROUTES_GRACE_MS = 2000; // …or this long after the first site answered (the page asks again for the rest)
 const LOOKUP_GAP_MS = Number(process.env.OSRM_GAP_MS) || 1100; // public routing servers allow ~1 request per second
 const SIMPLIFY_TOLERANCE = 0.0001; // degrees (~10 m): follows the road at street zoom, ~4x smaller than raw
-const SHAPE_VERSION = 2; // bump to re-fetch every cached shape in the background
+const SHAPE_VERSION = 3; // bump to re-fetch every cached shape in the background (3: adds the main roads, "via")
 
 /**
- * @typedef {{ p?: string, c?: number[][], km?: number, min?: number, v?: number, at?: number,
+ * @typedef {{ p?: string, c?: number[][], km?: number, min?: number, via?: string, v?: number, at?: number,
  *             src?: string, failedAt?: number, fails?: number }} Shape
  */
 
@@ -65,6 +67,8 @@ export function createApi({ cacheDir = 'cache', log = console } = {}) {
     const maxAge = fresh ? FRESH_MIN_MS : PROVIDER_TTL_MS;
     const jobs = PROVIDERS.map((p) => refresh(p, maxAge));
     if (waitMs) await Promise.race([Promise.allSettled(jobs), sleep(waitMs)]);
+    // You asked for current trips: wait for every site (they usually answer within a second or two), up to the limit
+    else if (fresh) await Promise.race([Promise.allSettled(jobs), sleep(ROUTES_WAIT_MS)]);
     // One slow or hanging site shouldn't hold up the others: answer when all are in, or shortly after the first one
     else await Promise.race([Promise.allSettled(jobs), Promise.race(jobs).then(() => sleep(ROUTES_GRACE_MS)), sleep(ROUTES_WAIT_MS)]);
     const stations = {};
@@ -85,6 +89,7 @@ export function createApi({ cacheDir = 'cache', log = console } = {}) {
         error: s.error,
         stale: !!s.error && !!s.data,
         loading: !s.data && !!s.inflight,
+        refreshing: !!s.data && !!s.inflight, // showing older trips while a newer answer is on its way
       };
     });
     // "Updated …" in the page means the oldest answer shown
@@ -98,10 +103,12 @@ export function createApi({ cacheDir = 'cache', log = console } = {}) {
   /** @type {Record<string, Shape>} */
   let geometry = {};
   let geometryReady = null;
-  /** @type {{ key: string, from: number[], to: number[] }[]} */
+  /** @type {{ key: string, from: number[], to: number[], upgrade?: boolean }[]} */
   let queue = [];
   const queued = new Set();
   let working = false;
+  /** @type {{ key: string, upgrade?: boolean } | null} the lookup that is running right now */
+  let current = null;
   let stopAt = Infinity; // the snapshot job stops looking roads up when its time is up
 
   function loadGeometry() {
@@ -154,7 +161,7 @@ export function createApi({ cacheDir = 'cache', log = console } = {}) {
       if (!needsLookup(known) || queued.has(key)) continue;
       queued.add(key);
       const job = { key, from: [a.lon, a.lat], to: [b.lon, b.lat] };
-      if (known?.p) upgrades.push(job); // already drawable; refresh at low priority
+      if (known?.p) upgrades.push({ ...job, upgrade: true }); // already drawable; refresh at low priority
       else if (Date.parse(o.availableFrom) <= now) urgent.push(job); // available now: draw these first
       else normal.push(job);
     }
@@ -177,14 +184,16 @@ export function createApi({ cacheDir = 'cache', log = console } = {}) {
     try {
       while (queue.length && Date.now() < stopAt) {
         const job = queue.shift();
+        current = job;
         const before = geometry[job.key];
         try {
-          const route = await geo.osrmRoute(job.from, job.to);
+          const route = await geo.osrmRoute(job.from, job.to, { steps: true });
           // Join the road line to the station dots (the router snaps the ends to the nearest road).
           geometry[job.key] = {
             p: encodePolyline(simplify([job.from, ...route.coordinates, job.to], SIMPLIFY_TOLERANCE)),
             km: route.km,
             min: route.min,
+            ...(route.via ? { via: route.via } : {}),
             v: SHAPE_VERSION,
             at: Date.now(),
             src: route.src,
@@ -195,11 +204,13 @@ export function createApi({ cacheDir = 'cache', log = console } = {}) {
           log.warn?.(`[trip-map] no road for ${job.key}: ${err.message}`);
         }
         queued.delete(job.key);
+        current = null;
         geometryStore.save();
         if (queue.length) await sleep(LOOKUP_GAP_MS);
       }
     } finally {
       working = false;
+      current = null;
     }
   }
 
@@ -225,7 +236,7 @@ export function createApi({ cacheDir = 'cache', log = console } = {}) {
       if (!a || !b) continue;
       const key = geoKey(a, b);
       const s = geometry[key];
-      if (s?.p) out[key] = { p: s.p, km: s.km, min: s.min };
+      if (s?.p) out[key] = { p: s.p, km: s.km, min: s.min, via: s.via };
     }
     return out;
   }
@@ -266,9 +277,11 @@ export function createApi({ cacheDir = 'cache', log = console } = {}) {
         for (const [key, s] of Object.entries(geometry)) {
           if (!s.p || !key.includes('/')) continue; // skip shapes still under old keys
           saved++;
-          if ((s.at || 0) > since || since === 0) shapes[key] = { p: s.p, km: s.km, min: s.min };
+          if ((s.at || 0) > since || since === 0) shapes[key] = { p: s.p, km: s.km, min: s.min, via: s.via };
         }
-        send(req, res, 200, { shapes, saved, pending: queue.length + (working ? 1 : 0), serverTime: Date.now() });
+        // Roads that are already drawn and only being looked up again (for newer details) don't count as pending
+        const pending = queue.filter((j) => !j.upgrade).length + (current && !current.upgrade ? 1 : 0);
+        send(req, res, 200, { shapes, saved, pending, serverTime: Date.now() });
       } else if (pathname === '/api/geocode') {
         const q = (url.searchParams.get('q') || '').trim();
         if (q.length < 2) {

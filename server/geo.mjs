@@ -120,12 +120,12 @@ export function createGeo({ cacheDir = 'cache', log = console } = {}) {
     return parseNominatim(await fetchJson(nominatimSearchUrl(q, NOMINATIM), { headers: { 'accept-language': 'en' }, timeoutMs: 10000, label: 'Nominatim' }));
   }
 
-  /** Fastest car route between two [lon, lat] points; tries each routing server in turn. */
-  async function osrmRoute(from, to) {
+  /** Fastest car route between two [lon, lat] points; tries each routing server in turn. `steps`: also name the main roads. */
+  async function osrmRoute(from, to, { steps = false } = {}) {
     let lastError = null;
     for (const base of ROUTERS) {
       try {
-        const route = parseOsrm(await fetchJson(osrmRouteUrl(base, from, to), { timeoutMs: 25000, label: new URL(base).host }));
+        const route = parseOsrm(await fetchJson(osrmRouteUrl(base, from, to, { steps }), { timeoutMs: 25000, label: new URL(base).host }));
         return { ...route, src: new URL(base).host };
       } catch (err) {
         lastError = err;

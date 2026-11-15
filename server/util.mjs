@@ -4,7 +4,7 @@ import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-export const USER_AGENT = 'free-car-trips-map/0.5 (personal trip map: Hertz Freerider, DriveBack, Drive4Free)';
+export const USER_AGENT = 'free-car-trips-map/0.6 (personal trip map: Hertz Freerider, DriveBack, Drive4Free)';
 export const TZ = 'Europe/Stockholm';
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -57,6 +57,7 @@ export interface ProviderStatus {
   error: string | null;
   stale: boolean; // last refresh failed; showing older trips
   loading: boolean; // first fetch still running
+  refreshing?: boolean; // showing older trips while a newer answer is on its way (local server)
 }
 
 export interface RoutesResponse {
@@ -68,7 +69,7 @@ export interface RoutesResponse {
 }
 
 export interface GeometryResponse {
-  shapes: Record<string, { p: string; km?: number; min?: number }>; // p = encoded polyline (precision 5)
+  shapes: Record<string, { p: string; km?: number; min?: number; via?: string }>; // p = encoded polyline (precision 5), via = main roads
   saved: number; // road shapes stored on disk
   pending: number; // lookups still queued
   serverTime: number; // pass back as `since` to get only newer shapes

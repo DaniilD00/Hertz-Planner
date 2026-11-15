@@ -101,6 +101,21 @@ export function prettyModel(model: string): string {
   return [pretty, ...rest].join(' ');
 }
 
+/** Brand and model only, for tight spaces: "Renault AUSTRAL AUT TCE 160 TE" → "Renault Austral". */
+export function shortModel(modelLabel: string): string {
+  const [brand, ...rest] = modelLabel.trim().split(/\s+/);
+  if (!brand || /^car$/i.test(brand)) return ''; // "Car model not specified"
+  const out = [brand];
+  // "Lynk & Co 08": the brand itself is several words
+  while (rest.length && (rest[0] === '&' || out[out.length - 1] === '&')) out.push(rest.shift()!);
+  const model = rest[0];
+  if (model && !/^(AUT|MAN|AUTOMAT|AUTOMATIC|MANUELL)$/i.test(model)) {
+    // shouting names are calmed ("AUSTRAL" → "Austral"); codes with digits are left alone ("XC40", "ID.4")
+    out.push(/^\p{Lu}{4,}$/u.test(model) ? model.charAt(0) + model.slice(1).toLowerCase() : model);
+  }
+  return out.join(' ');
+}
+
 export const KIND_LABEL: Record<CarKind, string> = {
   electric: 'Electric',
   plugin: 'Plug-in hybrid',

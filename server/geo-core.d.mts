@@ -24,8 +24,8 @@ export function nominatimSearchUrl(q: string, base?: string): string;
 export function parseNominatim(json: unknown): FoundPlace[];
 export function dedupePlaces(list: FoundPlace[]): FoundPlace[];
 
-export function osrmRouteUrl(base: string, from: LonLat, to: LonLat): string;
-export function parseOsrm(json: unknown): { coordinates: number[][]; km: number; min: number };
+export function osrmRouteUrl(base: string, from: LonLat, to: LonLat, options?: { steps?: boolean }): string;
+export function parseOsrm(json: unknown): { coordinates: number[][]; km: number; min: number; via?: string };
 export function planEntry(from: LonLat, to: LonLat, route: { coordinates: number[][]; km: number; min: number }): { p: string; km: number; min: number };
 
 export function encodePolyline(points: number[][]): string;

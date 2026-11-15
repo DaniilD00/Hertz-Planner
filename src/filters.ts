@@ -4,7 +4,7 @@ import { PROVIDER_ORDER } from './providers';
 import type { CarKind, CarOffer, Corridor, ProviderId, Status } from './types';
 
 export type KindFilter = 'any' | 'electric' | 'plugin' | 'fuel';
-export type SortKey = 'plan' | 'status' | 'expiry' | 'cars' | 'distance';
+export type SortKey = 'plan' | 'status' | 'expiry' | 'cars' | 'distance' | 'short';
 export type When = 'any' | 'now' | 'today' | 'tomorrow' | 'weekend';
 
 export interface Filters {
@@ -91,6 +91,8 @@ export interface FilterOptions {
   /** trip-planning matcher (from plan.ts); corridors it rejects are hidden */
   matcher: ((c: Corridor) => PlanMatch | null) | null;
   now?: Date;
+  /** how long each route is by road, for sorting by distance (the sites don't all say) */
+  kmOf?: (c: Corridor) => number | null;
 }
 
 /**
@@ -131,18 +133,21 @@ export function applyFilters(corridors: Corridor[], f: Filters, opts: FilterOpti
       kinds: [...new Set(cars.map((x) => x.kind))],
     });
   }
-  return { list: sortCorridors(out, f.sort, matches), matches };
+  return { list: sortCorridors(out, f.sort, matches, opts.kmOf), matches };
 }
 
-export function sortCorridors(list: Corridor[], key: SortKey, matches?: Map<string, PlanMatch>): Corridor[] {
+export function sortCorridors(list: Corridor[], key: SortKey, matches?: Map<string, PlanMatch>, kmOf?: (c: Corridor) => number | null): Corridor[] {
   const score = (c: Corridor) => matches?.get(c.id)?.score ?? -Infinity;
+  const km = (c: Corridor) => kmOf?.(c) ?? c.estKm;
   const byName = (a: Corridor, b: Corridor) => a.from.place.localeCompare(b.from.place, 'sv') || a.to.place.localeCompare(b.to.place, 'sv');
   const cmp: Record<SortKey, (a: Corridor, b: Corridor) => number> = {
     plan: (a, b) => score(b) - score(a) || a.rank - b.rank || byName(a, b),
     status: (a, b) => a.rank - b.rank || (a.rank === 0 ? 0 : a.earliestFrom.getTime() - b.earliestFrom.getTime()) || byName(a, b),
     expiry: (a, b) => a.soonestExpiry.getTime() - b.soonestExpiry.getTime() || byName(a, b),
     cars: (a, b) => b.carCount - a.carCount || a.rank - b.rank || byName(a, b),
-    distance: (a, b) => (b.estKm ?? 0) - (a.estKm ?? 0) || byName(a, b),
+    distance: (a, b) => (km(b) ?? 0) - (km(a) ?? 0) || byName(a, b),
+    // routes whose length isn't known yet go last
+    short: (a, b) => (km(a) ?? Infinity) - (km(b) ?? Infinity) || byName(a, b),
   };
   return [...list].sort(cmp[key]);
 }

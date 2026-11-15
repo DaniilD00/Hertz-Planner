@@ -69,13 +69,19 @@ export function dedupePlaces(list) {
 
 // ---------- routing ----------
 
-export const osrmRouteUrl = (base, from, to) => `${base}/route/v1/driving/${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson`;
+/** `steps`: also ask for the turn-by-turn steps, which is what makes OSRM name the main roads of the route. */
+export const osrmRouteUrl = (base, from, to, { steps = false } = {}) =>
+  `${base}/route/v1/driving/${from[0]},${from[1]};${to[0]},${to[1]}?overview=full&geometries=geojson${steps ? '&steps=true' : ''}`;
 
-/** OSRM answer → { coordinates, km, min }, or throws. */
+/** OSRM answer → { coordinates, km, min, via? }, or throws. `via` is the main roads, e.g. "70, E 18" (needs steps). */
 export function parseOsrm(json) {
   const route = json?.routes?.[0];
   if (json?.code !== 'Ok' || !route?.geometry?.coordinates?.length) throw new Error(json?.message || json?.code || 'no route');
-  return { coordinates: route.geometry.coordinates, km: Math.round(route.distance / 1000), min: Math.round(route.duration / 60) };
+  const via = (route.legs || [])
+    .map((l) => (typeof l?.summary === 'string' ? l.summary.trim() : ''))
+    .filter(Boolean)
+    .join(', ');
+  return { coordinates: route.geometry.coordinates, km: Math.round(route.distance / 1000), min: Math.round(route.duration / 60), ...(via ? { via } : {}) };
 }
 
 /** A planned road (your start → your destination) as the page uses it: simplified, encoded, with km and minutes. */

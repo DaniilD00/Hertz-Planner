@@ -1,9 +1,10 @@
 // Makes the data for the GitHub Pages version of the map, which has no server of its own.
 //
-// Runs in GitHub Actions every 10 minutes (see .github/workflows/deploy.yml): asks Hertz Freerider, DriveBack and
-// Drive4Free for their trips, looks up addresses and road shapes, and writes
+// Runs in GitHub Actions, on a schedule and whenever the map's owner asks from the page (see
+// .github/workflows/deploy.yml): asks Hertz Freerider, DriveBack and Drive4Free for their trips, looks up addresses
+// and road shapes, and writes
 //   <out>/trips.json    the same feed the local server sends from /api/routes
-//   <out>/shapes.json   road shapes for those trips, { "lat/lon>lat/lon": { p, km, min } }
+//   <out>/shapes.json   road shapes for those trips, { "lat/lon>lat/lon": { p, km, min, via } }
 // Addresses, road shapes and each site's last good answer are kept in cache/, which the workflow saves between runs,
 // so each run only looks up what is new. If a site doesn't answer, its trips from the last run are kept (for up to a
 // day) and the page says so, just like the local version.
@@ -65,6 +66,7 @@ const providers = feed.providers.map((p) => {
     error: answered ? null : p.error || (p.loading ? 'did not answer in time' : 'did not answer'),
     stale: !answered && use.offers.length > 0,
     loading: false,
+    refreshing: false,
   };
 });
 
