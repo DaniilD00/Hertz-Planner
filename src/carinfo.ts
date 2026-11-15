@@ -1,7 +1,13 @@
+import { lang, tr } from './i18n';
 import type { CarKind, Tag } from './types';
 
 export interface CarInfo {
+  /** the site's model text with only the brand re-cased: "Volvo XC40 B3 FWD AUT PLUS DAR" */
   modelLabel: string;
+  /** brand and model as you'd say them: "Volvo XC40" ('' when the site doesn't name the car) */
+  name: string;
+  /** the rest of the site's text that isn't already shown as a chip: "B3 FWD PLUS DAR", "74 kWh" */
+  trim: string;
   kind: CarKind;
   transmission: 'Automatic' | 'Manual' | null;
   awd: boolean;
@@ -26,7 +32,15 @@ const BRANDS: Record<string, string> = {
   KIA: 'Kia',
   XPENG: 'XPeng',
   BYD: 'BYD',
+  DS: 'DS',
+  GWM: 'GWM',
 };
+// brands written as two words
+const TWO_WORD_BRANDS = /^(ALFA ROMEO|LAND ROVER|ASTON MARTIN|MERCEDES BENZ)$/i;
+// what follows the model's name and still belongs to it: "Yaris Cross", "V60 Cross Country", "bZ4X Touring"
+const MODEL_SUFFIX: Record<string, string> = { CROSS: 'Cross', CR: 'Cross', CC: 'Cross Country', TOURING: 'Touring', SPORTBACK: 'Sportback', COUNTRY: 'Country' };
+// words in the site's text that the chips already say (gearbox, drive, fuel, seats)
+const SAID_BY_CHIPS = /^(AUT|AUTOMAT|AUTOMATIC|MAN|MANUELL|AWD|4X4|4WD|4MOTION|BEV|PHEV|HEV|HYB|HYBRID|LADDHYBRID|EL|ELE|ELEC|ELECT|ELECTRIC|ELBIL|EL-BIL|BENSIN|BENS|DIESEL|\d\s?PAX|\d-?SEATS?)$/i;
 
 // Car size classes used by Swedish sites, in English
 const CAR_TYPES: Record<string, string> = {
@@ -82,8 +96,11 @@ export function describeCar(
   const seats = SEATS.exec(text);
   if (seats) tags.push({ label: `${seats[1] || seats[2] || seats[3]} seats`, tone: 'plain' });
 
+  const { name, trim } = generic ? { name: '', trim: '' } : splitModel(raw);
   return {
     modelLabel: generic ? 'Car model not specified' : prettyModel(raw),
+    name,
+    trim,
     kind,
     transmission,
     awd,
@@ -101,25 +118,80 @@ export function prettyModel(model: string): string {
   return [pretty, ...rest].join(' ');
 }
 
+/** A brand the way it's written: "MERCEDES-BENZ" → "Mercedes-Benz", "LYNK & CO" → "Lynk & Co"; "Volkswagen" stays. */
+function prettyBrand(words: string[]): string {
+  const joined = words.join(' ');
+  const known = BRANDS[joined.toUpperCase().replace(/\s+/g, '')];
+  if (known) return known;
+  if (joined !== joined.toUpperCase()) return joined; // already mixed case
+  if (joined.length <= 3) return joined;
+  return joined.toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+}
+
+/** A model name calmed down: "AUSTRAL" → "Austral", "IONIQ6" → "Ioniq6", "auris" → "Auris"; codes like "XC40" stay. */
+function prettyModelName(word: string): string {
+  const letters = /^\p{L}+/u.exec(word)?.[0] ?? '';
+  if (letters.length >= 4 && letters === letters.toUpperCase()) return letters.charAt(0) + letters.slice(1).toLowerCase() + word.slice(letters.length);
+  if (word === word.toLowerCase() && letters.length >= 3) return word.charAt(0).toUpperCase() + word.slice(1);
+  return word;
+}
+
+/**
+ * The site's model text split into what you'd call the car and the rest:
+ * "RENAULT AUSTRAL AUT TCE 160 TE" → { name: "Renault Austral", trim: "TCE 160 TE" }.
+ * Words the chips already say (AUT, AWD, PHEV…) are left out of the rest, and battery sizes are spelled out.
+ */
+export function splitModel(model: string): { name: string; trim: string } {
+  const words = model.trim().split(/\s+/).filter(Boolean);
+  if (!words.length || /^car$/i.test(words[0])) return { name: '', trim: '' }; // "Car model not specified"
+  const brandWords = words[1] === '&' && words[2] ? 3 : words[1] && TWO_WORD_BRANDS.test(`${words[0]} ${words[1]}`) ? 2 : 1;
+  const name = [prettyBrand(words.slice(0, brandWords))];
+  const rest = words.slice(brandWords);
+  if (rest.length && !SAID_BY_CHIPS.test(rest[0])) {
+    name.push(prettyModelName(rest.shift()!));
+    // "ID 3", "Yaris Cross", "V60 CC": the model's name runs over two words
+    if (rest.length && (/^\d{1,2}$/.test(rest[0]) || MODEL_SUFFIX[rest[0].toUpperCase()])) {
+      const next = rest.shift()!;
+      name.push(MODEL_SUFFIX[next.toUpperCase()] ?? next);
+    }
+  }
+  const trim = rest
+    .filter((w) => !SAID_BY_CHIPS.test(w))
+    .map((w) => w.replace(/^(\d{2,3})KWH$/i, '$1 kWh').replace(/^(\d+)M3$/i, '$1 m³'))
+    .join(' ');
+  return { name: name.join(' '), trim };
+}
+
 /** Brand and model only, for tight spaces: "Renault AUSTRAL AUT TCE 160 TE" → "Renault Austral". */
 export function shortModel(modelLabel: string): string {
-  const [brand, ...rest] = modelLabel.trim().split(/\s+/);
-  if (!brand || /^car$/i.test(brand)) return ''; // "Car model not specified"
-  const out = [brand];
-  // "Lynk & Co 08": the brand itself is several words
-  while (rest.length && (rest[0] === '&' || out[out.length - 1] === '&')) out.push(rest.shift()!);
-  const model = rest[0];
-  if (model && !/^(AUT|MAN|AUTOMAT|AUTOMATIC|MANUELL)$/i.test(model)) {
-    // shouting names are calmed ("AUSTRAL" → "Austral"); codes with digits are left alone ("XC40", "ID.4")
-    out.push(/^\p{Lu}{4,}$/u.test(model) ? model.charAt(0) + model.slice(1).toLowerCase() : model);
-  }
-  return out.join(' ');
+  return splitModel(modelLabel).name;
 }
 
 export const KIND_LABEL: Record<CarKind, string> = {
-  electric: 'Electric',
-  plugin: 'Plug-in hybrid',
-  hybrid: 'Hybrid',
-  fuel: 'Petrol / diesel',
-  unknown: 'Type not stated',
+  electric: tr('Electric', 'El'),
+  plugin: tr('Plug-in hybrid', 'Laddhybrid'),
+  hybrid: tr('Hybrid', 'Hybrid'),
+  fuel: tr('Petrol / diesel', 'Bensin / diesel'),
+  unknown: tr('Type not stated', 'Drivmedel anges inte'),
 };
+
+// What the chips say in Swedish. The labels themselves stay English: the filters look for 'Summer tyres'.
+const TAG_SV: Record<string, string> = {
+  'Summer tyres': 'Sommardäck',
+  'Winter tyres': 'Vinterdäck',
+  Van: 'Skåpbil',
+  Estate: 'Kombi',
+  Hatchback: 'Halvkombi',
+  Saloon: 'Sedan',
+  'Light van': 'Lätt lastbil',
+  Minibus: 'Minibuss',
+  Automatic: 'Automat',
+  Manual: 'Manuell',
+  AWD: 'Fyrhjulsdrift',
+};
+
+/** A chip's wording in the chosen language ("Summer tyres" → "Sommardäck", "7 seats" → "7 platser"). */
+export function tagText(label: string): string {
+  if (lang !== 'sv') return label;
+  return TAG_SV[label] ?? label.replace(/^(\d+) seats$/, '$1 platser');
+}

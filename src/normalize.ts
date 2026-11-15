@@ -1,4 +1,5 @@
 import { describeCar } from './carinfo';
+import { lang } from './i18n';
 import { PROVIDER_ORDER } from './providers';
 import type { CarOffer, Corridor, Model, ProviderId, RoutesResponse, Station, Status, Totals, WireOffer, WireStation } from './types';
 
@@ -59,7 +60,8 @@ function toStation(w: WireStation): Station {
     kiosk: !!w.kiosk,
     precision: w.precision || 'exact',
     hours: Array.isArray(w.hours) ? w.hours : null,
-    info: w.info || {},
+    // in Swedish, the site's own wording where it has one (the English text is its translation)
+    info: lang === 'sv' ? { ...(w.info || {}), ...(w.infoNative || {}) } : w.info || {},
     outCars: 0,
     inCars: 0,
     hasNow: false,

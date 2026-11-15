@@ -1,3 +1,4 @@
+import { tr } from './i18n';
 import type { ProviderId } from './types';
 
 // Every site gets its own colour family. Hue tells you who offers the trip; line style (solid / dashed / dotted)
@@ -41,9 +42,9 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
     colors: { now: '#ffb547', soon: '#ffd47e', later: '#c9994f', ink: '#1d1408' },
     // close neighbours of the amber, so the map still reads as one colour: amber, soft orange, golden, deep amber
     shades: ['#ffb547', '#ff9d45', '#ffca5e', '#eea23f'],
-    expiresLabel: 'Offer expires',
-    bookLabel: 'Book on hertzfreerider.se',
-    bookNote: 'You book on the Hertz site and need to log in there.',
+    expiresLabel: tr('Offer expires', 'Erbjudandet går ut'),
+    bookLabel: tr('Book on hertzfreerider.se', 'Boka på hertzfreerider.se'),
+    bookNote: tr('You book on the Hertz site and need to log in there.', 'Du bokar på Hertz sajt och behöver logga in där.'),
     notes: [],
   },
   driveback: {
@@ -54,10 +55,10 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
     siteLabel: 'driveback.se',
     colors: { now: '#a48dff', soon: '#c7baff', later: '#7a6bc6', ink: '#150e33' },
     shades: ['#a48dff', '#b495ff', '#9690ff'],
-    expiresLabel: 'Pick up by',
-    bookLabel: 'Book this trip on driveback.se',
-    bookNote: 'The button opens this exact trip. Booking needs a DriveBack account.',
-    notes: ['Fuel is included (up to one tank).'],
+    expiresLabel: tr('Pick up by', 'Hämta senast'),
+    bookLabel: tr('Book this trip on driveback.se', 'Boka resan på driveback.se'),
+    bookNote: tr('The button opens this exact trip. Booking needs a DriveBack account.', 'Knappen öppnar just den här resan. För att boka behövs ett DriveBack-konto.'),
+    notes: [tr('Fuel is included (up to one tank).', 'Bränsle ingår (upp till en tank).')],
   },
   drive4free: {
     id: 'drive4free',
@@ -67,10 +68,10 @@ export const PROVIDERS: Record<ProviderId, ProviderMeta> = {
     siteLabel: 'drive4free.io',
     colors: { now: '#35d0ba', soon: '#8be7d9', later: '#3a9c8e', ink: '#06261f' },
     shades: ['#35d0ba', '#46d7a9', '#34c5ca'],
-    expiresLabel: 'Pick-up window ends',
-    bookLabel: 'Register interest on drive4free.io',
-    bookNote: 'Drive4Free matches drivers to trips. You register interest with a Drive4Free account.',
-    notes: ['Fuel and insurance are included.'],
+    expiresLabel: tr('Pick-up window ends', 'Hämtfönstret stänger'),
+    bookLabel: tr('Register interest on drive4free.io', 'Anmäl intresse på drive4free.io'),
+    bookNote: tr('Drive4Free matches drivers to trips. You register interest with a Drive4Free account.', 'Drive4Free matchar förare med resor. Du anmäler intresse med ett Drive4Free-konto.'),
+    notes: [tr('Fuel and insurance are included.', 'Bränsle och försäkring ingår.')],
   },
 };
 

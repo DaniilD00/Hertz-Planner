@@ -44,6 +44,10 @@ jobs:
           # lets the page ask GitHub to run this workflow (only with a token its owner pastes into the page)
           VITE_GITHUB_REPOSITORY: ${{ github.repository }}
           VITE_GITHUB_REF_NAME: ${{ github.ref_name }}
+          # Optional: the address of your copy of worker/proxy.js, set as the repository variable LIVE_PROXY_URL
+          # (Settings → Secrets and variables → Actions → Variables). With it the page reads all three sites
+          # itself; without it this is empty and the page shows the trips published here.
+          VITE_LIVE_PROXY: ${{ vars.LIVE_PROXY_URL }}
 
       # Addresses, road shapes and each site's last good answer, kept between runs
       - name: Restore saved lookups

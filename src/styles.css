@@ -797,6 +797,108 @@ body.ready .veil {
   flex: none;
 }
 
+/* Two cars in a row: suggested when together they cover more of your trip than any single car */
+.chains {
+  margin: 10px 20px 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(236, 232, 223, 0.05), transparent);
+  animation: rise 0.35s var(--ease);
+  /* never so tall that the list below it disappears */
+  flex: none;
+  max-height: 36vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.chains[hidden] {
+  display: none;
+}
+
+.chains-title {
+  margin: 0 0 8px;
+  color: var(--ink-3);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.chains ul {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chain + .chain {
+  padding-top: 12px;
+  border-top: 1px dashed var(--rule);
+}
+
+.chain-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.chain-note {
+  margin: 3px 0 8px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.chain-legs {
+  display: grid;
+  gap: 4px;
+}
+
+/* each car of the pair opens its own trip; the number sits in the colour of its line on the map */
+.chain-leg {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 8px 5px 6px;
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  background: var(--night-2);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color 0.15s,
+    background 0.15s,
+    transform 0.15s var(--ease);
+}
+
+.chain-leg:hover {
+  border-color: color-mix(in srgb, var(--line, var(--p)) 50%, var(--rule));
+  background: var(--night-3);
+  transform: translateX(2px);
+}
+
+.chain-num {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--line, var(--p));
+  color: var(--p-ink);
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.chain-leg-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* First visit: what this is and where to start */
 .tip {
   display: flex;
@@ -993,6 +1095,11 @@ select:hover {
   gap: 6px;
 }
 
+/* a row of switches keeps them side by side, each as wide as its words */
+.filter-block.toggles {
+  display: flex;
+}
+
 /* One choice out of a few: the chosen one sits raised in a recessed track */
 .segmented {
   display: flex;
@@ -1038,8 +1145,9 @@ select:hover {
   align-items: center;
 }
 
-/* sized by their words, so "Tomorrow" and "Weekend" get the room they need */
-.segmented.when button {
+/* sized by their words, so "Tomorrow" and "Petrol / diesel" get the room they need */
+.segmented.when button,
+.segmented.fit button {
   flex: 1 1 auto;
   padding: 5px 4px 4px;
   font-size: 12.5px;
@@ -1743,6 +1851,13 @@ select:hover {
 
 .btn-small:active {
   transform: scale(0.96);
+}
+
+/* The language switch shows the other language's two letters */
+.lang-switch {
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
 }
 
 /* Bell: filled while alerts are on, and it rings once when you turn them on */
@@ -2786,6 +2901,15 @@ select:hover {
   font-weight: 700;
 }
 
+/* what else the site says about the car (engine, trim), after its name */
+.car-trim {
+  margin-left: 8px;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
 /* several cars with exactly the same details are shown once, with how many there are */
 .car-count {
   flex: none;
@@ -3219,6 +3343,45 @@ details.more summary {
   font-size: 13px;
 }
 
+/* Real train and bus times for a step */
+.leg-transit-time {
+  margin: 5px 0 0;
+  padding: 6px 10px 5px;
+  border-radius: 8px;
+  background: rgba(127, 160, 204, 0.1);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+/* while they are looked up, a light sweeps across */
+.leg-transit-time.loading {
+  color: var(--ink-3);
+  background: linear-gradient(90deg, rgba(127, 160, 204, 0.06) 0 35%, rgba(127, 160, 204, 0.16) 50%, rgba(127, 160, 204, 0.06) 65% 100%) 100% 0 / 300% 100%;
+  animation: search-sweep 1.3s ease-in-out infinite;
+}
+
+.transit-source {
+  margin: 10px 0 2px;
+}
+
+/* this trip is half of a pair: the other half is one click away */
+.chain-links {
+  margin: 10px 0 4px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  background: rgba(236, 232, 223, 0.05);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.chain-links p {
+  margin: 0;
+}
+
+.chain-links p + p {
+  margin-top: 6px;
+}
+
 /* The booking button stays in view at the bottom of the panel however far you scroll */
 .panel-foot {
   position: sticky;
@@ -3378,12 +3541,24 @@ dialog.dialog::backdrop {
     transform: none;
   }
 
+  /* while you drag it, the list follows your finger exactly */
+  .sidebar.dragging {
+    transition: none;
+  }
+
+  /* dragging the handle or the heading moves the list, not the page */
+  .sheet-handle,
+  .side-head {
+    touch-action: none;
+  }
+
   .sheet-handle {
     display: block;
     position: relative;
     flex: none;
     width: 100%;
-    height: 22px;
+    height: 26px;
+    cursor: grab;
     border: 0;
     background: transparent;
     cursor: pointer;
@@ -3392,7 +3567,7 @@ dialog.dialog::backdrop {
   .sheet-handle::after {
     content: '';
     position: absolute;
-    top: 9px;
+    top: 10px;
     left: 50%;
     width: 40px;
     height: 4px;
@@ -3415,7 +3590,7 @@ dialog.dialog::backdrop {
 
   .side-head::before {
     border-radius: 18px 18px 0 0;
-    top: -22px;
+    top: -26px;
   }
 
   .headline {
@@ -3432,6 +3607,7 @@ dialog.dialog::backdrop {
 
   .plan-note,
   .focus-note,
+  .chains,
   .tip {
     margin-left: 16px;
     margin-right: 16px;

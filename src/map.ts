@@ -1,14 +1,15 @@
 import maplibregl, { type ExpressionSpecification, type GeoJSONSource, type StyleSpecification, type SymbolLayerSpecification } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { h, plural, prefersReducedMotion } from './dom';
+import { h, prefersReducedMotion } from './dom';
 import { driveOf, modelsLine, type Road } from './facts';
-import { fmtKm, fmtMinutes, fmtWhen } from './format';
+import { fmtKm, fmtMinutes, fmtWhenMid } from './format';
+import { count, nCars, tr } from './i18n';
 import { icon } from './icons';
 import { bufferLine } from './buffer';
 import { boundsOf, lineFor, type Shapes } from './geometry';
 import type { Feature } from 'geojson';
 import { stationLabel } from './normalize';
-import { circlePolygon, type Place, type PlanMode } from './plan';
+import { circlePolygon, isMyLocation, type Place, type PlanMode } from './plan';
 import { PROVIDERS, PROVIDER_ORDER } from './providers';
 import { setLineVars, shadeColors } from './shades';
 import type { Corridor, Station } from './types';
@@ -199,7 +200,7 @@ export class TripMap {
     this.map.touchZoomRotate.disableRotation();
     this.map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     // Under the zoom buttons: back to the whole picture
-    const fitAll = h('button', { type: 'button', class: 'fit-all', 'aria-label': 'Show all trips', title: 'Show all trips', onclick: () => this.handlers.onResetView() }, icon('fit'));
+    const fitAll = h('button', { type: 'button', class: 'fit-all', 'aria-label': tr('Show all trips', 'Visa alla resor'), title: tr('Show all trips', 'Visa alla resor'), onclick: () => this.handlers.onResetView() }, icon('fit'));
     this.map.addControl({ onAdd: () => h('div', { class: 'maplibregl-ctrl maplibregl-ctrl-group' }, fitAll), onRemove: () => fitAll.parentElement?.remove() }, 'top-right');
 
     this.readyPromise = new Promise((resolve) => {
@@ -599,7 +600,7 @@ export class TripMap {
   private applyPlan() {
     const p = this.plan;
     const points: Feature[] = [];
-    if (p?.from) points.push({ type: 'Feature', properties: { kind: 'from', label: p.from.label === 'My location' ? 'You' : p.from.label }, geometry: { type: 'Point', coordinates: [p.from.lon, p.from.lat] } });
+    if (p?.from) points.push({ type: 'Feature', properties: { kind: 'from', label: isMyLocation(p.from.label) ? tr('You', 'Du') : p.from.label }, geometry: { type: 'Point', coordinates: [p.from.lon, p.from.lat] } });
     if (p?.to) points.push({ type: 'Feature', properties: { kind: 'to', label: p.to.label }, geometry: { type: 'Point', coordinates: [p.to.lon, p.to.lat] } });
     const centre = p ? (p.mode === 'near' ? p.from : p.mode === 'arrive' ? p.to : null) : null;
     const a: [number, number] | null = p?.from ? [p.from.lon, p.from.lat] : null;
@@ -741,8 +742,14 @@ export class TripMap {
       this.showTooltip(ev, [
         h('span', { class: 'ptag', 'data-provider': station.provider }, PROVIDERS[station.provider].name),
         h('strong', null, stationLabel(station)),
-        h('span', null, station.outCars ? `${plural(station.outCars, 'car leaves', 'cars leave')} from here` : 'No cars leave from here right now'),
-        station.inCars ? h('span', { class: 'muted' }, `${plural(station.inCars, 'car arrives', 'cars arrive')} here`) : null,
+        h(
+          'span',
+          null,
+          station.outCars
+            ? `${count(station.outCars, ['car leaves', 'cars leave'], ['bil åker', 'bilar åker'])} ${tr('from here', 'härifrån')}`
+            : tr('No cars leave from here right now', 'Inga bilar åker härifrån just nu'),
+        ),
+        station.inCars ? h('span', { class: 'muted' }, `${count(station.inCars, ['car arrives', 'cars arrive'], ['bil kommer', 'bilar kommer'])} ${tr('here', 'hit')}`) : null,
       ]);
       return;
     }
@@ -757,9 +764,19 @@ export class TripMap {
     this.showTooltip(ev, [
       h('span', { class: 'ptag', 'data-provider': top.provider }, PROVIDERS[top.provider].name),
       h('strong', null, `${top.from.place} → ${top.to.place}`),
-      h('span', null, `${plural(top.carCount, 'car', 'cars')}, ${top.status === 'now' ? (top.expiresSoon ? 'available now, ending soon' : 'available now') : `from ${fmtWhen(top.earliestFrom)}`}`),
+      h(
+        'span',
+        null,
+        `${nCars(top.carCount)}, ${
+          top.status === 'now'
+            ? top.expiresSoon
+              ? tr('available now, ending soon', 'tillgänglig nu, slutar snart')
+              : tr('available now', 'tillgänglig nu')
+            : tr(`from ${fmtWhenMid(top.earliestFrom)}`, `från ${fmtWhenMid(top.earliestFrom)}`)
+        }`,
+      ),
       this.tooltipFacts(top),
-      corridors.length > 1 ? h('span', { class: 'muted' }, `${plural(corridors.length - 1, 'more route', 'more routes')} here. Click to choose.`) : null,
+      corridors.length > 1 ? h('span', { class: 'muted' }, `${count(corridors.length - 1, ['more route', 'more routes'], ['rutt till', 'rutter till'])} ${tr('here. Click to choose.', 'här. Klicka för att välja.')}`) : null,
     ]);
   }
 
@@ -803,7 +820,7 @@ export class TripMap {
     const list = h(
       'div',
       { class: 'chooser' },
-      h('p', { class: 'chooser-title' }, `${corridors.length} routes overlap here`),
+      h('p', { class: 'chooser-title' }, tr(`${corridors.length} routes overlap here`, `${corridors.length} rutter överlappar här`)),
       corridors.slice(0, 8).map((c) =>
         setLineVars(
           h(
@@ -1043,7 +1060,7 @@ export class TripMap {
       const el = h('div', { class: `pin pin-${kind}`, 'data-provider': c.provider }, h('span', { class: 'pin-ring', 'aria-hidden': 'true' }), h('span', { class: 'pin-tag' }, text));
       return new maplibregl.Marker({ element: el, anchor: 'center' }).setLngLat([s.lon, s.lat]).addTo(this.map);
     };
-    this.pins = [pin('from', 'Pick up', c.from), pin('to', 'Drop off', c.to)];
+    this.pins = [pin('from', tr('Pick up', 'Hämta'), c.from), pin('to', tr('Drop off', 'Lämna'), c.to)];
   }
 
   fitCorridor(c: Corridor, shapes: Shapes) {

@@ -14,7 +14,8 @@ import { flushStores } from './server/util.mjs';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const distDir = path.join(root, 'dist');
 const port = Number(process.env.PORT) || 3000;
-const api = createApi({ cacheDir: path.join(root, 'cache') });
+// CACHE_DIR: keep the saved lookups somewhere else (the browser checks in e2e/ use a throwaway folder)
+const api = createApi({ cacheDir: process.env.CACHE_DIR || path.join(root, 'cache') });
 
 const types = {
   '.html': 'text/html; charset=utf-8',

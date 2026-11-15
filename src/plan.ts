@@ -16,6 +16,9 @@ export interface Place {
   lon: number;
 }
 
+/** The place the "use my location" button fills in (in either language, since a plan is remembered across visits). */
+export const isMyLocation = (label: string) => label === 'My location' || label === 'Min plats';
+
 export type PlanMode = 'near' | 'arrive' | 'route';
 
 export interface PlanRoute {

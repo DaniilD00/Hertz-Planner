@@ -2,6 +2,7 @@
 // room the site's limits leave, the latest you can set off, and which cars on a route are really the same offer.
 
 import { shortModel } from './carinfo';
+import { count, tr } from './i18n';
 import type { CarOffer, Corridor } from './types';
 
 /** What the looked-up road says about a route. */
@@ -80,8 +81,8 @@ export function groupCars(cars: CarOffer[]): CarGroup[] {
 }
 
 /** The car models on a route in a few words: "Renault Austral", or "Volvo XC40 +2" when there are several. */
-export function modelsLine(cars: Pick<CarOffer, 'modelLabel'>[]): string {
-  const names = [...new Set(cars.map((x) => shortModel(x.modelLabel)).filter(Boolean))];
+export function modelsLine(cars: (Pick<CarOffer, 'modelLabel'> & { name?: string })[]): string {
+  const names = [...new Set(cars.map((x) => x.name || shortModel(x.modelLabel)).filter(Boolean))];
   if (!names.length) return '';
   return names.length === 1 ? names[0] : `${names[0]} +${names.length - 1}`;
 }
@@ -89,7 +90,7 @@ export function modelsLine(cars: Pick<CarOffer, 'modelLabel'>[]): string {
 /** What changed between two checks, in one sentence for the message after a refresh. */
 export function changeSummary(appeared: number, gone: number): string {
   const parts: string[] = [];
-  if (appeared) parts.push(`${appeared} new ${appeared === 1 ? 'trip' : 'trips'}`);
-  if (gone) parts.push(`${gone} ${gone === 1 ? 'trip is' : 'trips are'} gone`);
-  return parts.length ? `${parts.join(' and ')}.` : 'Nothing has changed since the last check.';
+  if (appeared) parts.push(count(appeared, ['new trip', 'new trips'], ['ny resa', 'nya resor']));
+  if (gone) parts.push(count(gone, ['trip is gone', 'trips are gone'], ['resa är borta', 'resor är borta']));
+  return parts.length ? `${parts.join(tr(' and ', ' och '))}.` : tr('Nothing has changed since the last check.', 'Inget har ändrats sedan förra kontrollen.');
 }

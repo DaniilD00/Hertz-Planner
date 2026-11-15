@@ -14,6 +14,8 @@ const car = (over: Partial<CarOffer> = {}): CarOffer => ({
   offerId: 'hertz:o1',
   model: 'RENAULT AUSTRAL AUT TCE 160 TE',
   modelLabel: 'Renault AUSTRAL AUT TCE 160 TE',
+  name: '',
+  trim: '',
   kind: 'fuel',
   transmission: 'Automatic',
   awd: false,
@@ -88,7 +90,7 @@ describe('short car names', () => {
     expect(shortModel('Renault AUSTRAL AUT TCE 160 TE')).toBe('Renault Austral');
     expect(shortModel('Volvo XC40 B3 FWD AUT PLUS DAR')).toBe('Volvo XC40');
     expect(shortModel('VW ID.4 PRO')).toBe('VW ID.4');
-    expect(shortModel('Lynk & CO 08 AUT PHEV')).toBe('Lynk & CO 08');
+    expect(shortModel('Lynk & CO 08 AUT PHEV')).toBe('Lynk & Co 08');
     expect(shortModel('Car model not specified')).toBe('');
   });
 

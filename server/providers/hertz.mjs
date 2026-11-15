@@ -1,16 +1,17 @@
 // Hertz Freerider: public JSON with exact station coordinates. Times are UTC without a "Z".
 
-import { fetchJson, hhmmStockholm, utcFromNaive } from '../util.mjs';
+import { env, hhmmStockholm, utcFromNaive } from '../util-core.mjs';
 
-const BASE = (process.env.HERTZ_URL || 'https://www.hertzfreerider.se').replace(/\/$/, '');
+const BASE = (env.HERTZ_URL || 'https://www.hertzfreerider.se').replace(/\/$/, '');
 const SITE = 'https://www.hertzfreerider.se/sv-se/';
 
 export const hertz = {
   id: 'hertz',
   name: 'Hertz Freerider',
   site: SITE,
-  async fetch() {
-    const groups = await fetchJson(`${BASE}/api/transport-routes/`, { label: 'hertzfreerider.se' });
+  feed: `${BASE}/api/transport-routes/`,
+  async fetch(ctx) {
+    const groups = await ctx.fetchJson(hertz.feed, { label: 'hertzfreerider.se' });
     if (!Array.isArray(groups)) throw new Error('hertzfreerider.se sent an unexpected response');
     return parseHertz(groups);
   },
@@ -53,6 +54,16 @@ export function parseHertz(groups) {
           dropOff: text(l.infoTextDropOffEnglish) ?? text(l.infoTextDropOffNative),
           misc: text(l.infoTextMiscEnglish) ?? text(l.infoTextMiscNative),
         },
+        // the same in the station's own language, for the page's Swedish version (only what exists)
+        infoNative: Object.fromEntries(
+          Object.entries({
+            location: text(l.infoTextLocationNative),
+            parking: text(l.infoTextParkingNative),
+            return: text(l.infoTextReturnNative),
+            dropOff: text(l.infoTextDropOffNative),
+            misc: text(l.infoTextMiscNative),
+          }).filter(([, v]) => v),
+        ),
       };
     }
     return stations[id];

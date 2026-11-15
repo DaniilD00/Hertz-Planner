@@ -1,15 +1,19 @@
 import './styles.css';
 import { STATIC, fetchGeometry, fetchPlanRoute, fetchRoutes } from './api';
+import { findChains, type Chain } from './chain';
 import { openConnectDialog } from './connect';
-import { h, plural } from './dom';
+import { h } from './dom';
+import { PROXY } from './direct';
 import { changeSummary, driveOf, type Road } from './facts';
 import { applyFilters, defaultFilters, type Filters } from './filters';
-import { fmtAgo, fmtTime, fmtWhen } from './format';
+import { fmtAgo, fmtTime, fmtWhenMid } from './format';
+import { lang, listOf, nCars, nRoutes, nTrips, tr } from './i18n';
 import { decodePolyline, geoKey, lineFor, type Shapes } from './geometry';
 import { logo } from './icons';
 import { LiveError, actionsUrl, getToken, lastAskedAt, latestRunState, liveRepo, requestUpdate } from './live';
-import { buildRoute, circlePolygon, haversineKm, makeMatcher, planMode, type PlanMatch, type PlanRoute } from './plan';
+import { buildRoute, circlePolygon, haversineKm, isMyLocation, makeMatcher, planMode, type PlanMatch, type PlanRoute } from './plan';
 import { PROVIDERS, PROVIDER_ORDER } from './providers';
+import { transitBetween } from './transit';
 import { Sidebar } from './list';
 import { TripMap } from './map';
 import { normalize } from './normalize';
@@ -31,7 +35,7 @@ const SEEN_KEY = 'free-car-trips.seen.v2';
 const OLD_SEEN_KEY = 'hertz-planner.seen-routes';
 const ALERTS_KEY = 'free-car-trips.alerts';
 const LEGEND_KEY = 'free-car-trips.legend';
-const APP_TITLE = 'Free car trips';
+const APP_TITLE = tr('Free car trips', 'Gratis bilresor');
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const sidebarEl = $('sidebar');
@@ -41,6 +45,14 @@ const roadsEl = $('roads');
 const toastEl = $('toast');
 const veilEl = $('veil');
 veilEl.prepend(logo('logo veil-logo'));
+
+// The parts of the page that are written in index.html, in the chosen language
+document.documentElement.lang = lang;
+document.title = APP_TITLE;
+(veilEl.querySelector('p') as HTMLElement).textContent = tr('Finding today’s free trips…', 'Letar fram dagens gratisresor…');
+sidebarEl.setAttribute('aria-label', tr('Trips', 'Resor'));
+panelEl.setAttribute('aria-label', tr('Trip details', 'Resedetaljer'));
+$('map').setAttribute('aria-label', tr('Map of free car trips', 'Karta över gratis bilresor'));
 
 // Each site's colours as CSS variables (--p, --p-soon, --p-later, --p-ink) on anything marked data-provider,
 // generated from the same table the map uses so the two can't drift apart.
@@ -68,6 +80,7 @@ const state = {
   focusStation: null as string | null,
   visible: [] as Corridor[],
   matches: new Map<string, PlanMatch>(),
+  chains: [] as Chain[], // two cars in a row that cover more of your trip than any single one
   planRoute: null as PlanRoute | null,
   planRouteKey: '',
   planRouteState: 'idle' as 'idle' | 'loading' | 'failed',
@@ -86,7 +99,13 @@ const tripMap = new TripMap($('map'), $('tooltip'), {
   onSelectStation: (code) => selectStation(code),
   onClearSelection: () => closePanel(),
   onHoverCorridor: (id) => sidebar.highlight(id),
-  onBasemapFailed: () => setBanner('basemap', 'The dark background map couldn’t load, so only the trips are drawn. Check your internet connection and reload the page.'),
+  onBasemapFailed: () => setBanner(
+      'basemap',
+      tr(
+        'The dark background map couldn’t load, so only the trips are drawn. Check your internet connection and reload the page.',
+        'Den mörka bakgrundskartan gick inte att ladda, så bara resorna ritas ut. Kontrollera internetanslutningen och ladda om sidan.',
+      ),
+    ),
   onResetView: () => resetView(),
   roadOf: roadFor,
 });
@@ -116,6 +135,10 @@ const sidebar = new Sidebar(sidebarEl, {
   },
   onToggleAlerts: () => void toggleAlerts(),
   onOpenLive: () => openConnect(),
+  onSheet: (open) => {
+    if (open) noteOverlay(state.selected);
+    else if (panelEl.hidden) overlayClosed();
+  },
 });
 state.filters = sidebar.current(); // a trip plan remembered from last time applies straight away
 sidebar.setAlerts(state.alerts);
@@ -152,19 +175,24 @@ async function load(reason: Reason = 'auto'): Promise<void> {
   try {
     const res = await fetchRoutes(reason !== 'auto');
     if (!Array.isArray(res.offers) || !Array.isArray(res.providers)) {
-      throw new Error('The map’s server is an older version. Close its window and start it again with start.bat.');
+      throw new Error(tr('The map’s server is an older version. Close its window and start it again with start.bat.', 'Kartans server är en äldre version. Stäng dess fönster och starta den igen med start.bat.'));
     }
     await applyFeed(res, reason);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (state.model && state.fetchedAt) {
-      setBanner('load', `Couldn’t refresh: ${msg} Showing trips from ${fmtTime(state.fetchedAt)}.`);
+      setBanner('load', tr(`Couldn’t refresh: ${msg} Showing trips from ${fmtTime(state.fetchedAt)}.`, `Kunde inte uppdatera: ${msg} Visar resor från ${fmtTime(state.fetchedAt)}.`));
     } else {
       setBanner(
         'load',
-        STATIC ? `Couldn’t load trips. ${msg} Check your internet connection, then press refresh.` : `Couldn’t load trips. ${msg} Check that the map’s window is still open, then press refresh.`,
+        STATIC
+          ? tr(`Couldn’t load trips. ${msg} Check your internet connection, then press refresh.`, `Kunde inte hämta resor. ${msg} Kontrollera internetanslutningen och tryck sedan på uppdatera.`)
+          : tr(
+              `Couldn’t load trips. ${msg} Check that the map’s window is still open, then press refresh.`,
+              `Kunde inte hämta resor. ${msg} Kontrollera att kartans fönster fortfarande är öppet och tryck sedan på uppdatera.`,
+            ),
       );
-      sidebar.showError('No trips loaded yet.');
+      sidebar.showError(tr('No trips loaded yet.', 'Inga resor hämtade än.'));
     }
     document.body.classList.add('ready');
   } finally {
@@ -211,7 +239,7 @@ async function applyFeed(res: RoutesResponse, reason: Reason) {
   if (sitesPending) loadingTimer = window.setTimeout(() => void load(), 2500);
 
   if (liveDone) {
-    if (!run!.quiet || appeared.length || gone) toast(`These are the current trips. ${changeSummary(appeared.length, gone)}`);
+    if (!run!.quiet || appeared.length || gone) toast(`${tr('These are the current trips.', 'Det här är de aktuella resorna.')} ${changeSummary(appeared.length, gone)}`);
   } else if (reason === 'button') {
     announceCheck(res, appeared.length, gone);
   }
@@ -219,24 +247,29 @@ async function applyFeed(res: RoutesResponse, reason: Reason) {
   if (first && STATIC) refreshNow('start');
 }
 
+const checkedNow = (down: number) =>
+  down
+    ? tr('Checked the sites that answered just now.', 'Kontrollerade nyss de sajter som svarade.')
+    : tr('Checked all three sites just now.', 'Kontrollerade nyss alla tre sajterna.');
+
 /** What the refresh button found. */
 function announceCheck(res: RoutesResponse, appeared: number, gone: number) {
   const down = res.providers.filter((p) => p.error && !p.loading).length;
   if (!STATIC) {
     if (down === res.providers.length) return; // the banner already says the sites didn't answer
-    toast(`${down ? 'Checked the sites that answered' : 'Checked all three sites'} just now. ${changeSummary(appeared, gone)}`);
+    toast(`${checkedNow(down)} ${changeSummary(appeared, gone)}`);
     return;
   }
-  const age = snapshotAge();
-  const at = snapshotTime();
-  if (age !== null && at && age >= STALE_MS) {
-    toast(
-      `These are the latest published trips, checked ${fmtAgo(at)}.`,
-      LIVE && !getToken() ? { label: 'Get current trips', run: openConnect } : undefined,
-      12000,
-    );
+  const old = staleNote();
+  if (old) {
+    toast(`${changeSummary(appeared, gone)} ${old}`, LIVE && !getToken() ? { label: tr('Get current trips', 'Få aktuella resor'), run: openConnect } : undefined, 12000);
+  } else if (!publishedOnly().length) {
+    toast(`${checkedNow(down)} ${changeSummary(appeared, gone)}`);
   } else {
-    toast(`Up to date: the sites were checked ${at ? fmtAgo(at) : 'recently'}. ${changeSummary(appeared, gone)}`);
+    const at = snapshotTime();
+    toast(
+      `${tr(`Up to date: the sites were checked ${at ? fmtAgo(at) : 'recently'}.`, `Aktuellt: sajterna kontrollerades ${at ? fmtAgo(at) : 'nyligen'}.`)} ${changeSummary(appeared, gone)}`,
+    );
   }
 }
 
@@ -270,18 +303,28 @@ function sitesBanner(list: ProviderStatus[]): string | null {
   const down = list.filter((p) => p.error && !p.loading);
   if (!down.length) return null;
   const parts = down.map((p) =>
-    p.stale && p.fetchedAt ? `${p.name} didn’t answer, so its trips are from ${fmtTime(new Date(p.fetchedAt))}` : `${p.name} couldn’t be reached, so its trips are missing`,
+    p.stale && p.fetchedAt
+      ? tr(`${p.name} didn’t answer, so its trips are from ${fmtTime(new Date(p.fetchedAt))}`, `${p.name} svarade inte, så dess resor är från ${fmtTime(new Date(p.fetchedAt))}`)
+      : tr(`${p.name} couldn’t be reached, so its trips are missing`, `${p.name} gick inte att nå, så dess resor saknas`),
   );
-  return `${parts.join('. ')}. The map tries again on the next refresh.`;
+  return `${parts.join('. ')}. ${tr('The map tries again on the next refresh.', 'Kartan försöker igen vid nästa uppdatering.')}`;
 }
 
 // ---------- the website's trips: how old they are, and asking GitHub for current ones ----------
 
 /** The repository that publishes this page (GitHub Pages version only). */
 const LIVE = STATIC ? liveRepo() : null;
-const showLiveState = () => sidebar.setLive(LIVE ? (getToken() ? 'connected' : 'available') : null);
+// With the proxy every site is read directly, so there is nothing to connect
+const showLiveState = () => sidebar.setLive(LIVE && !PROXY ? (getToken() ? 'connected' : 'available') : null);
 showLiveState();
 
+/**
+ * Website: the sites whose trips come from what GitHub published, because this page couldn't read them itself just
+ * now (see direct.ts). Empty on the local version, and on the website when every site was read through the proxy.
+ */
+const publishedOnly = () => (STATIC ? (state.feed?.providers ?? []).filter((p) => !p.live) : []);
+
+/** When the update job last published trips. */
 const snapshotTime = () => {
   const at = state.feed?.snapshotAt ?? state.feed?.fetchedAt;
   return at ? new Date(at) : null;
@@ -291,13 +334,29 @@ const snapshotAge = () => {
   return at ? Date.now() - at.getTime() : null;
 };
 
-/** Website: say so when the published trips are old, and offer the way to get current ones. */
+/** The published sites whose last answer is old, and since when: the trips that may already be taken. */
+function staleSites(): { names: string[]; at: Date; all: boolean } | null {
+  // a site that failed just now is already explained by the "didn't answer" line
+  const old = publishedOnly().filter((p) => !p.error && p.fetchedAt && Date.now() - Date.parse(p.fetchedAt) >= STALE_MS);
+  if (!old.length) return null;
+  return { names: old.map((p) => p.name), at: new Date(Math.min(...old.map((p) => Date.parse(p.fetchedAt!)))), all: old.length === (state.feed?.providers.length ?? 0) };
+}
+
+function staleNote(): string | null {
+  const s = staleSites();
+  if (!s) return null;
+  const when = `${fmtAgo(s.at)} (${fmtWhenMid(s.at)})`;
+  if (lang === 'sv') return `${s.all ? 'De här resorna' : `Resorna från ${listOf(s.names)}`} kontrollerades ${when}, så en del kan redan vara tagna.`;
+  return `${s.all ? 'These trips were' : `${listOf(s.names.map((n) => `${n}’s`))} trips were`} checked ${when}, so some may already be taken.`;
+}
+
+/** Website: say so when published trips are old, and offer the way to get current ones. */
 function updateLateBanner() {
-  const age = snapshotAge();
-  const at = snapshotTime();
-  if (!STATIC || liveRun || age === null || !at || age < STALE_MS) return setBanner('late', null);
-  const action = !LIVE ? undefined : getToken() ? { label: 'Check now', run: () => refreshNow('button') } : { label: 'Get current trips', run: openConnect };
-  setBanner('late', `These trips were checked ${fmtAgo(at)} (${fmtWhen(at)}), so some may already be taken.`, action, at.toISOString());
+  const s = staleSites();
+  const text = staleNote();
+  if (liveRun || !s || !text) return setBanner('late', null);
+  const action = !LIVE ? undefined : getToken() ? { label: tr('Check now', 'Kontrollera nu'), run: () => refreshNow('button') } : { label: tr('Get current trips', 'Få aktuella resor'), run: openConnect };
+  setBanner('late', text, action, `${s.names.join()}@${s.at.toISOString()}`);
 }
 
 interface LiveRun {
@@ -314,16 +373,17 @@ let liveRun: LiveRun | null = null;
 
 /**
  * The refresh button, a new trip search, or opening the page: show current trips.
- * The local server simply asks the sites again. The website asks GitHub to (if this browser is connected and the
- * published trips aren't fresh already), or else re-reads what is published.
+ * The local server simply asks the sites again, and so does the website for every site it can read itself. For
+ * the rest the website asks GitHub to update what is published (if this browser is connected and the published
+ * trips aren't fresh already), or else re-reads it.
  */
 function refreshNow(reason: 'button' | 'search' | 'start') {
-  if (!STATIC) {
-    void load(reason === 'start' ? 'auto' : reason);
+  if (!STATIC || !publishedOnly().length) {
+    if (reason !== 'start') void load(reason);
     return;
   }
   if (liveRun) {
-    if (reason === 'button') toast('Already checking the three sites. The current trips will show up here in a moment.');
+    if (reason === 'button') toast(tr('Already checking the three sites. The current trips will show up here in a moment.', 'Kontrollerar redan de tre sajterna. De aktuella resorna dyker upp här om en stund.'));
     return;
   }
   const token = LIVE ? getToken() : null;
@@ -343,8 +403,12 @@ async function startLive(token: string, quiet: boolean) {
     await requestUpdate(LIVE, token);
   } catch (err) {
     endLive();
-    const problem = err instanceof LiveError ? err : new LiveError('Couldn’t start the update.', false);
-    toast(`${problem.message} Showing the latest published trips instead.`, problem.tokenProblem ? { label: 'Fix', run: openConnect } : undefined, 14000);
+    const problem = err instanceof LiveError ? err : new LiveError(tr('Couldn’t start the update.', 'Kunde inte starta uppdateringen.'), false);
+    toast(
+      `${problem.message} ${tr('Showing the latest published trips instead.', 'Visar de senast publicerade resorna i stället.')}`,
+      problem.tokenProblem ? { label: tr('Fix', 'Åtgärda'), run: openConnect } : undefined,
+      14000,
+    );
     void load('button');
   }
 }
@@ -370,13 +434,21 @@ async function tickLive() {
   if (LIVE && token && run.ticks % 3 === 0 && (await latestRunState(LIVE, token, run.startedAt)) === 'failed' && liveRun === run) {
     endLive();
     const repo = LIVE;
-    toast('The update failed on GitHub, so these are still the earlier trips.', { label: 'Open GitHub', run: () => window.open(actionsUrl(repo), '_blank', 'noopener') }, 14000);
+    toast(
+      tr('The update failed on GitHub, so these are still the earlier trips.', 'Uppdateringen misslyckades på GitHub, så det här är fortfarande de tidigare resorna.'),
+      { label: tr('Open GitHub', 'Öppna GitHub'), run: () => window.open(actionsUrl(repo), '_blank', 'noopener') },
+      14000,
+    );
     return;
   }
   if (liveRun !== run) return;
   if (Date.now() - run.startedAt > LIVE_GIVE_UP_MS) {
     endLive();
-    toast('The update is taking longer than usual. The current trips will appear here as soon as it’s done.', undefined, 12000);
+    toast(
+      tr('The update is taking longer than usual. The current trips will appear here as soon as it’s done.', 'Uppdateringen tar längre tid än vanligt. De aktuella resorna visas här så fort den är klar.'),
+      undefined,
+      12000,
+    );
     return;
   }
   run.timer = window.setTimeout(() => void tickLive(), 5000);
@@ -397,12 +469,12 @@ function showSync() {
   const t = Date.now() - liveRun.startedAt;
   const label =
     t < 9000
-      ? 'Asking GitHub to check the three sites…'
+      ? tr('Asking GitHub to check the three sites…', 'Ber GitHub kontrollera de tre sajterna…')
       : t < LIVE_EXPECT_MS
-        ? 'Checking Hertz, DriveBack and Drive4Free. This takes about a minute…'
+        ? tr('Checking Hertz, DriveBack and Drive4Free. This takes about a minute…', 'Kontrollerar Hertz, DriveBack och Drive4Free. Det tar ungefär en minut…')
         : t < LIVE_EXPECT_MS * 2
-          ? 'Publishing the current trips. Almost there…'
-          : 'Still working on it. This is taking longer than usual…';
+          ? tr('Publishing the current trips. Almost there…', 'Publicerar de aktuella resorna. Snart klart…')
+          : tr('Still working on it. This is taking longer than usual…', 'Arbetar fortfarande. Det tar längre tid än vanligt…');
   // eases towards the end instead of stopping, since the wait isn't known exactly
   sidebar.setSync({ busy: true, label, progress: 1 - Math.exp(-t / (LIVE_EXPECT_MS * 0.55)) });
 }
@@ -411,12 +483,16 @@ function openConnect() {
   if (!LIVE) return;
   openConnectDialog(LIVE, {
     onConnected: () => {
-      toast('Connected. Checking the three sites now. From here on, the refresh button does this for you.', undefined, 10000);
+      toast(
+        tr('Connected. Checking the three sites now. From here on, the refresh button does this for you.', 'Ansluten. Kontrollerar de tre sajterna nu. Från och med nu gör uppdateringsknappen det åt dig.'),
+        undefined,
+        10000,
+      );
       showLiveState();
       trackLive(false);
     },
     onDisconnected: () => {
-      toast('Disconnected. This browser shows the published trips again.');
+      toast(tr('Disconnected. This browser shows the published trips again.', 'Frånkopplad. Den här webbläsaren visar de publicerade resorna igen.'));
       showLiveState();
       updateLateBanner();
     },
@@ -503,7 +579,7 @@ const canNotify = () => 'Notification' in window && Notification.permission === 
 async function toggleAlerts() {
   if (state.alerts) {
     state.alerts = false;
-    toast('Alerts are off.');
+    toast(tr('Alerts are off.', 'Aviseringar är av.'));
   } else {
     if ('Notification' in window && Notification.permission === 'default') {
       try {
@@ -515,8 +591,14 @@ async function toggleAlerts() {
     state.alerts = true;
     toast(
       canNotify()
-        ? 'Alerts are on. You’ll get a notification when a new trip matches your filters, as long as this tab stays open.'
-        : 'Alerts are on, but this browser blocks notifications for the page. New trips will show up here and in the tab title while the tab is open.',
+        ? tr(
+            'Alerts are on. You’ll get a notification when a new trip matches your filters, as long as this tab stays open.',
+            'Aviseringar är på. Du får ett meddelande när en ny resa matchar dina filter, så länge fliken är öppen.',
+          )
+        : tr(
+            'Alerts are on, but this browser blocks notifications for the page. New trips will show up here and in the tab title while the tab is open.',
+            'Aviseringar är på, men webbläsaren blockerar meddelanden från sidan. Nya resor visas här och i flikens titel medan fliken är öppen.',
+          ),
     );
   }
   try {
@@ -538,9 +620,16 @@ function alertNew(fresh: string[]) {
   if (!hits.length) return;
 
   const now = new Date();
-  const line = (c: Corridor) => `${PROVIDERS[c.provider].short}: ${c.from.place} → ${c.to.place}, ${c.status === 'now' ? 'available now' : `from ${fmtWhen(c.earliestFrom, now)}`}`;
-  const title = hits.length === 1 ? `New trip: ${hits[0].from.place} → ${hits[0].to.place}` : `${hits.length} new trips match your filters`;
-  const body = hits.length === 1 ? `${PROVIDERS[hits[0].provider].name}, ${plural(hits[0].carCount, 'car', 'cars')}, ${hits[0].status === 'now' ? 'available now' : `from ${fmtWhen(hits[0].earliestFrom, now)}`}` : [...hits.slice(0, 3).map(line), hits.length > 3 ? `and ${hits.length - 3} more` : ''].filter(Boolean).join('\n');
+  const since = (c: Corridor) => (c.status === 'now' ? tr('available now', 'tillgänglig nu') : tr(`from ${fmtWhenMid(c.earliestFrom, now)}`, `från ${fmtWhenMid(c.earliestFrom, now)}`));
+  const line = (c: Corridor) => `${PROVIDERS[c.provider].short}: ${c.from.place} → ${c.to.place}, ${since(c)}`;
+  const title =
+    hits.length === 1
+      ? `${tr('New trip', 'Ny resa')}: ${hits[0].from.place} → ${hits[0].to.place}`
+      : tr(`${hits.length} new trips match your filters`, `${hits.length} nya resor matchar dina filter`);
+  const body =
+    hits.length === 1
+      ? `${PROVIDERS[hits[0].provider].name}, ${nCars(hits[0].carCount)}, ${since(hits[0])}`
+      : [...hits.slice(0, 3).map(line), hits.length > 3 ? tr(`and ${hits.length - 3} more`, `och ${hits.length - 3} till`) : ''].filter(Boolean).join('\n');
 
   if (document.hidden && canNotify()) {
     try {
@@ -558,7 +647,7 @@ function alertNew(fresh: string[]) {
     state.unseenAlerts += hits.length;
     document.title = `(${state.unseenAlerts}) ${APP_TITLE}`;
   }
-  toast(hits.length === 1 ? `${title}. ${body}.` : `${title}.`, { label: hits.length === 1 ? 'Show' : 'Show the first', run: () => selectCorridor(hits[0].id) }, 15000);
+  toast(hits.length === 1 ? `${title}. ${body}.` : `${title}.`, { label: hits.length === 1 ? tr('Show', 'Visa') : tr('Show the first', 'Visa den första'), run: () => selectCorridor(hits[0].id) }, 15000);
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -586,7 +675,7 @@ function toast(text: string, action?: { label: string; run: () => void }, ms = 8
       ),
     );
   }
-  parts.push(h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Dismiss', onclick: hideToast }, '×'));
+  parts.push(h('button', { type: 'button', class: 'icon-btn', 'aria-label': tr('Dismiss', 'Stäng'), onclick: hideToast }, '×'));
   // a thin line runs out along the bottom as the message's time does
   parts.push(h('span', { class: 'toast-time', 'aria-hidden': 'true', style: { animationDuration: `${ms}ms` } }));
   toastEl.replaceChildren(...parts);
@@ -607,6 +696,23 @@ function hideToast() {
 let geometryTimer = 0;
 let geometrySince = 0;
 const shapesWanted = new Set<string>();
+const roadsAsked = new Set<string>();
+
+/**
+ * Website: routes that have no road shape among the published ones (trips newer than the last update), available
+ * ones first. Each is asked for once; the page then looks the road up itself.
+ */
+function missingRoads(): string[] {
+  if (!STATIC || !state.model) return [];
+  const out: string[] = [];
+  for (const c of [...state.model.corridors].sort((a, b) => a.rank - b.rank)) {
+    const key = geoKey(c.from, c.to);
+    if (state.shapes[key] || roadsAsked.has(key)) continue;
+    roadsAsked.add(key);
+    out.push(key);
+  }
+  return out;
+}
 async function pollGeometry() {
   clearTimeout(geometryTimer);
   try {
@@ -625,8 +731,10 @@ async function pollGeometry() {
       applyShades();
       render(true);
     }
-    showRoadStatus(g.pending);
-    if (g.pending > 0) geometryTimer = window.setTimeout(pollGeometry, 3000);
+    const more = missingRoads();
+    more.forEach((k) => shapesWanted.add(k));
+    showRoadStatus(g.pending + more.length);
+    if (g.pending > 0 || more.length) geometryTimer = window.setTimeout(pollGeometry, more.length ? 150 : 3000);
   } catch {
     geometryTimer = window.setTimeout(pollGeometry, 20000);
   }
@@ -634,7 +742,7 @@ async function pollGeometry() {
 
 function showRoadStatus(pending: number) {
   roadsEl.hidden = pending === 0;
-  roadsEl.textContent = `Finding the fastest road for ${pending} ${pending === 1 ? 'route' : 'routes'}…`;
+  roadsEl.textContent = tr(`Finding the fastest road for ${nRoutes(pending)}…`, `Letar snabbaste vägen för ${nRoutes(pending)}…`);
 }
 
 // ---------- rendering ----------
@@ -714,20 +822,29 @@ async function updatePlanRoute() {
   }
 }
 
-const who = (label: string) => (label === 'My location' ? 'you' : label);
+const who = (label: string) => (isMyLocation(label) ? tr('you', 'dig') : label);
 
 function planNote(mode: ReturnType<typeof planMode>, count: number): string | null {
   const f = state.filters;
-  const trips = count === 1 ? '1 trip' : `${count} trips`;
-  if (mode === 'near') return `${trips} ${count === 1 ? 'starts' : 'start'} within ${f.radiusKm} km of ${who(f.fromPlace!.label)}.`;
-  if (mode === 'arrive') return `${trips} ${count === 1 ? 'ends' : 'end'} within ${f.radiusKm} km of ${f.toPlace!.label}.`;
+  const trips = nTrips(count);
+  if (mode === 'near') {
+    return tr(`${trips} ${count === 1 ? 'starts' : 'start'} within ${f.radiusKm} km of ${who(f.fromPlace!.label)}.`, `${trips} startar inom ${f.radiusKm} km från ${who(f.fromPlace!.label)}.`);
+  }
+  if (mode === 'arrive') {
+    return tr(`${trips} ${count === 1 ? 'ends' : 'end'} within ${f.radiusKm} km of ${f.toPlace!.label}.`, `${trips} slutar inom ${f.radiusKm} km från ${f.toPlace!.label}.`);
+  }
   if (mode === 'route') {
-    const a = f.fromPlace!.label === 'My location' ? 'Your trip' : f.fromPlace!.label;
-    if (state.planRouteState === 'loading') return `Finding the road from ${who(f.fromPlace!.label)} to ${f.toPlace!.label}…`;
+    const a = isMyLocation(f.fromPlace!.label) ? tr('Your trip', 'Din resa') : f.fromPlace!.label;
+    const to = f.toPlace!.label;
+    if (state.planRouteState === 'loading') return tr(`Finding the road from ${who(f.fromPlace!.label)} to ${to}…`, `Letar vägen från ${who(f.fromPlace!.label)} till ${to}…`);
+    const straight = Math.round(haversineKm(f.fromPlace!.lat, f.fromPlace!.lon, f.toPlace!.lat, f.toPlace!.lon));
     const length = state.planRoute
-      ? `${a} → ${f.toPlace!.label} is ${Math.round(state.planRoute.totalKm)} km by road.`
-      : `${a} → ${f.toPlace!.label} is about ${Math.round(haversineKm(f.fromPlace!.lat, f.fromPlace!.lon, f.toPlace!.lat, f.toPlace!.lon))} km in a straight line (the road route didn’t load).`;
-    return `${length} ${count ? `${trips} can take you part of the way.` : 'No trips go your way right now.'}`;
+      ? tr(`${a} → ${to} is ${Math.round(state.planRoute.totalKm)} km by road.`, `${a} → ${to} är ${Math.round(state.planRoute.totalKm)} km med bil.`)
+      : tr(`${a} → ${to} is about ${straight} km in a straight line (the road route didn’t load).`, `${a} → ${to} är ungefär ${straight} km fågelvägen (vägen gick inte att hämta).`);
+    const found = count
+      ? tr(`${trips} can take you part of the way.`, `${trips} kan ta dig en del av vägen.`)
+      : tr('No trips go your way right now.', 'Inga resor går åt ditt håll just nu.');
+    return `${length} ${found}`;
   }
   return null;
 }
@@ -779,14 +896,17 @@ function render(keepChooser = false) {
   const searching = mode === 'route' && state.planRouteState === 'loading';
   state.visible = searching ? [] : result.list;
   state.matches = searching ? new Map() : result.matches;
+  const totalKm = mode === 'route' ? (state.planRoute?.totalKm ?? haversineKm(f.fromPlace!.lat, f.fromPlace!.lon, f.toPlace!.lat, f.toPlace!.lon)) : 0;
+  state.chains = mode === 'route' && !searching ? findChains(state.visible, { matches: state.matches, now, minutesOf: (c) => driveOf(c, roadFor(c)).min, totalKm }) : [];
+  sidebar.setChains(state.chains.slice(0, 3), totalKm, now);
   renderMap(keepChooser);
   tripMap.setPlan(
     mode ? { mode, from: f.fromPlace, to: f.toPlace, radiusKm: f.radiusKm, route: state.planRoute?.coords ?? null, loading: state.planRouteState === 'loading' } : null,
   );
   tripMap.setLegs(legsFor(model.corridors.find((c) => c.id === state.selected)));
   sidebar.setPlanNote(planNote(mode, result.list.length), mode === 'route' && state.planRouteState === 'loading');
-  const age = snapshotAge();
-  sidebar.setStats(model, state.fetchedAt, { word: STATIC ? 'Checked' : 'Updated', stale: STATIC && age !== null && age >= STALE_MS, pending: sitesPending });
+  // "Updated" when the sites were just asked; "Checked" when the website shows what GitHub published earlier
+  sidebar.setStats(model, state.fetchedAt, { word: publishedOnly().length ? 'Checked' : 'Updated', stale: !!staleSites(), pending: sitesPending });
   const newCorridors = new Set(model.corridors.filter((c) => c.cars.some((car) => state.newRouteIds.has(car.routeId))).map((c) => c.id));
   sidebar.setList(state.visible, newCorridors, state.selected, now, state.matches, searching, roadFor);
   sidebar.setFocus(state.focusStation ? (model.stations.get(state.focusStation) ?? null) : null);
@@ -801,6 +921,8 @@ const panelHandlers = {
     state.focusStation = null;
     closePanel();
   },
+  // train and bus times for the open trip's plan: the panel is drawn again when they arrive
+  transit: (from: { lat: number; lon: number }, to: { lat: number; lon: number }, when: Date) => transitBetween(from, to, when, () => refreshPanel(false)),
 };
 
 /** `fresh`: the panel was just opened for this trip or station, so it scrolls to the top and its parts animate in. */
@@ -819,6 +941,12 @@ function refreshPanel(fresh: boolean) {
           to: f.toPlace,
           totalKm: state.planRoute?.totalKm ?? (f.fromPlace && f.toPlace ? haversineKm(f.fromPlace.lat, f.fromPlace.lon, f.toPlace.lat, f.toPlace.lon) : null),
           byRoad: !!state.planRoute,
+          chains: c
+            ? [
+                ...state.chains.filter((ch) => ch.first.id === c.id).map((ch) => ({ role: 'then' as const, other: ch.second, carKm: ch.carKm })),
+                ...state.chains.filter((ch) => ch.second.id === c.id).map((ch) => ({ role: 'first' as const, other: ch.first, carKm: ch.carKm })),
+              ].slice(0, 3)
+            : [],
         }
       : null;
     if (c) renderCorridorPanel(panelEl, c, now, panelHandlers, fresh, plan, roadFor(c));
@@ -827,10 +955,10 @@ function refreshPanel(fresh: boolean) {
         h(
           'div',
           { class: 'panel-head' },
-          h('button', { type: 'button', class: 'icon-btn panel-close', 'aria-label': 'Close details', onclick: () => closePanel() }, '×'),
-          h('h2', { class: 'panel-title' }, 'This trip is gone'),
-          h('p', { class: 'panel-sub' }, 'Someone booked it or the offer ended since the last refresh.'),
-          h('button', { type: 'button', class: 'btn-ghost', onclick: () => closePanel() }, 'Back to all trips'),
+          h('button', { type: 'button', class: 'icon-btn panel-close', 'aria-label': tr('Close details', 'Stäng detaljer'), onclick: () => closePanel() }, '×'),
+          h('h2', { class: 'panel-title' }, tr('This trip is gone', 'Resan är borta')),
+          h('p', { class: 'panel-sub' }, tr('Someone booked it or the offer ended since the last refresh.', 'Någon har bokat den eller så har erbjudandet gått ut sedan senaste uppdateringen.')),
+          h('button', { type: 'button', class: 'btn-ghost', onclick: () => closePanel() }, tr('Back to all trips', 'Tillbaka till alla resor')),
         ),
       );
     }
@@ -849,14 +977,15 @@ function openPanel() {
   updatePadding();
 }
 
-function closePanel() {
+/** `byBack`: the browser's Back button closed it, so the history entry is already gone. */
+function closePanel(byBack = false) {
   tripMap.closeChooser();
   panelEl.hidden = true;
   document.body.classList.remove('panel-open');
   const hadFocus = !!state.focusStation;
   state.selected = null;
   state.focusStation = null;
-  setTripLink(null);
+  if (!byBack && !sidebar.isSheetOpen()) overlayClosed();
   tripMap.select(null);
   tripMap.setLegs([]);
   tripMap.setFlow(null);
@@ -871,9 +1000,9 @@ function selectCorridor(id: string) {
   if (!c) return;
   state.autoFit = false;
   state.selected = id;
-  setTripLink(id);
+  noteOverlay(id);
   sidebar.dismissTip();
-  if (isMobile()) sidebarEl.classList.remove('open');
+  if (isMobile()) sidebar.setSheet(false);
   openPanel();
   tripMap.select(id);
   sidebar.markSelected(id);
@@ -898,9 +1027,9 @@ function selectStation(code: string) {
   state.autoFit = false;
   state.selected = null;
   state.focusStation = code;
-  setTripLink(null);
+  noteOverlay(null);
   tripMap.select(null);
-  if (isMobile()) sidebarEl.classList.remove('open');
+  if (isMobile()) sidebar.setSheet(false);
   openPanel();
   render();
   refreshPanel(true);
@@ -920,7 +1049,11 @@ function updatePadding() {
   }
 }
 
-// ---------- a link to the selected trip (#trip=…), so it can be shared or bookmarked ----------
+// ---------- the address and the Back button ----------
+//
+// While trip details are open (or, on a phone, the trip list is pulled up) there is one extra entry in the browser's
+// history. So Back closes what is open instead of leaving the map, and the address carries the open trip
+// (#trip=…), which makes it a link you can share or bookmark.
 
 const linkedTrip = () => {
   const m = /^#trip=(.+)$/.exec(location.hash);
@@ -931,24 +1064,60 @@ const linkedTrip = () => {
   }
 };
 
-function setTripLink(id: string | null) {
-  const url = id ? `#trip=${encodeURIComponent(id)}` : location.pathname + location.search;
+const addressFor = (tripId: string | null) => (tripId ? `#trip=${encodeURIComponent(tripId)}` : location.pathname + location.search);
+let overlayInHistory = false;
+
+/** Something opened over the map (or changed to another trip): give Back something to close. */
+function noteOverlay(tripId: string | null) {
   try {
-    history.replaceState(null, '', url);
+    if (overlayInHistory) history.replaceState({ overlay: true }, '', addressFor(tripId));
+    else history.pushState({ overlay: true }, '', addressFor(tripId));
+    overlayInHistory = true;
   } catch {
-    /* the address just isn't updated */
+    /* no history to work with: Back just leaves the page, as before */
   }
 }
+
+/** Everything was closed with a button or a tap (not with Back): take the extra entry out of the history again. */
+function overlayClosed() {
+  if (!overlayInHistory) return;
+  overlayInHistory = false;
+  try {
+    if ((history.state as { overlay?: boolean } | null)?.overlay) history.back();
+  } catch {
+    /* nothing to undo */
+  }
+}
+
+window.addEventListener('popstate', () => {
+  if ((history.state as { overlay?: boolean } | null)?.overlay) {
+    // Forward, back onto an entry where something was open: open that trip again if the address names one
+    overlayInHistory = true;
+    if (state.model) openLinkedTrip();
+    return;
+  }
+  if (!overlayInHistory) return;
+  // Back: close whatever is open
+  overlayInHistory = false;
+  if (!panelEl.hidden) closePanel(true);
+  sidebar.setSheet(false);
+});
 
 /** Open the trip named in the address, if it's still on offer. */
 function openLinkedTrip() {
   const id = linkedTrip();
   if (!id || id === state.selected) return;
-  if (state.model?.corridors.some((c) => c.id === id)) selectCorridor(id);
-  else {
-    setTripLink(null);
-    toast('The trip in that link is no longer on offer. Someone may have booked it.');
+  const known = state.model?.corridors.some((c) => c.id === id);
+  if (!overlayInHistory) {
+    // arrived by a link: the entry under the trip is the plain map, so Back closes the trip rather than reopening it
+    try {
+      history.replaceState(null, '', addressFor(null));
+    } catch {
+      /* the address stays as it was */
+    }
   }
+  if (known) selectCorridor(id);
+  else toast(tr('The trip in that link is no longer on offer. Someone may have booked it.', 'Resan i länken erbjuds inte längre. Någon kan ha bokat den.'));
 }
 window.addEventListener('hashchange', () => {
   if (state.model) openLinkedTrip();
@@ -993,7 +1162,7 @@ function renderBanner() {
       {
         type: 'button',
         class: 'icon-btn',
-        'aria-label': 'Dismiss',
+        'aria-label': tr('Dismiss', 'Stäng'),
         onclick: () => {
           list.forEach((b) => dismissed.add(b.id));
           renderBanner();
@@ -1013,15 +1182,13 @@ function ringOfColours() {
   return `radial-gradient(circle, #ece8df 0 4px, #0f1318 4.5px 5px, transparent 5.5px), conic-gradient(${ring})`;
 }
 
-/** Open on a big screen the first time; after that, however you left it. */
+/** Closed until you open it (it covers a good part of the map); after that, however you left it. */
 function legendOpen(): boolean {
   try {
-    const saved = localStorage.getItem(LEGEND_KEY);
-    if (saved) return saved === 'open';
+    return localStorage.getItem(LEGEND_KEY) === 'open';
   } catch {
-    /* not remembered */
+    return false;
   }
-  return !isMobile() && window.innerWidth >= 1200;
 }
 
 function renderLegend(el: HTMLElement) {
@@ -1029,8 +1196,8 @@ function renderLegend(el: HTMLElement) {
   const details = h(
     'details',
     { open: legendOpen() },
-    h('summary', null, 'Map key'),
-    h('p', { class: 'lg-head' }, 'Colour shows the site'),
+    h('summary', null, tr('Map key', 'Teckenförklaring')),
+    h('p', { class: 'lg-head' }, tr('Colour shows the site', 'Färgen visar sajten')),
     h(
       'ul',
       { class: 'lg-sites' },
@@ -1044,18 +1211,18 @@ function renderLegend(el: HTMLElement) {
         ),
       ),
     ),
-    h('p', { class: 'lg-note' }, 'Overlapping routes get different shades'),
-    h('p', { class: 'lg-head' }, 'Line shows when'),
+    h('p', { class: 'lg-note' }, tr('Overlapping routes get different shades', 'Rutter som överlappar får olika nyanser')),
+    h('p', { class: 'lg-head' }, tr('Line shows when', 'Linjen visar när')),
     h(
       'ul',
       null,
-      line('lg-now', 'Available now'),
-      line('lg-expiring', 'Pulsing: ends within 12 hours'),
-      line('lg-soon', 'Opens within a day'),
-      line('lg-later', 'Opens later'),
-      h('li', null, h('span', { class: 'lg-line lg-arrow', 'aria-hidden': 'true' }), 'Arrow points the way you drive'),
-      h('li', null, h('span', { class: 'lg-widths', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), 'Thicker means more cars'),
-      h('li', null, h('span', { class: 'lg-dot', 'aria-hidden': 'true', style: { background: ringOfColours() } }), 'Pick-up point, ringed in the site’s colour'),
+      line('lg-now', tr('Available now', 'Tillgänglig nu')),
+      line('lg-expiring', tr('Pulsing: ends within 12 hours', 'Pulserar: slutar inom 12 timmar')),
+      line('lg-soon', tr('Opens within a day', 'Öppnar inom ett dygn')),
+      line('lg-later', tr('Opens later', 'Öppnar senare')),
+      h('li', null, h('span', { class: 'lg-line lg-arrow', 'aria-hidden': 'true' }), tr('Arrow points the way you drive', 'Pilen visar körriktningen')),
+      h('li', null, h('span', { class: 'lg-widths', 'aria-hidden': 'true' }, h('i'), h('i'), h('i')), tr('Thicker means more cars', 'Tjockare betyder fler bilar')),
+      h('li', null, h('span', { class: 'lg-dot', 'aria-hidden': 'true', style: { background: ringOfColours() } }), tr('Pick-up point, ringed in the site’s colour', 'Hämtställe, med ring i sajtens färg')),
     ),
   );
   details.addEventListener('toggle', () => {

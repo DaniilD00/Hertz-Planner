@@ -1,5 +1,7 @@
 # Free car trips
 
+*In English and Swedish: the map follows your browser's language, and the **SV / EN** button in the top corner switches.*
+
 A dark, interactive map of free one-way car trips ("relocation" trips) in Sweden and Norway, from three sites at once:
 
 | Site | Colour on the map | What you get |
@@ -22,6 +24,7 @@ A dark, interactive map of free one-way car trips ("relocation" trips) in Sweden
 ## What you see about a trip
 
 - **In the list:** how far and how long the drive is and which car it is, under the usual "available now, ends in…" line. Routes that weren't there a moment ago slide in.
+- **Car names** are tidied: the sites' "RENAULT AUSTRAL AUT TCE 160 TE" is shown as **Renault Austral** with "TCE 160 TE" in small print, and what the chips already say (automatic, four-wheel drive, plug-in hybrid) isn't repeated.
 - **In the details panel:** four numbers at a glance (distance, driving time, cars, time left to pick up), the main roads the fastest route takes ("via E18 and road 70"), and a line from pick-up to drop-off in the colour the trip has on the map. Cars that are identical in every way are shown once with a count ("× 3") instead of three times.
 - **Per car:** how much room the site's limits leave ("263 km max, 44 km to spare"), and the latest you can set off and still return the car in time ("Set off by today 21:16").
 - **Per station:** whether it is open right now and when that changes ("Closed now, opens tomorrow 07:00").
@@ -33,6 +36,7 @@ A dark, interactive map of free one-way car trips ("relocation" trips) in Sweden
 - **Sites:** the coloured chips under the search boxes turn each site on or off and show how many cars it has. A dashed chip means that site didn't answer the last check (its last known trips are kept and a note at the top says from when).
 - **When:** any time, now, today, tomorrow or this weekend. A car counts if its pickup window overlaps the time you pick.
 - **More filters:** car type (electric, hybrid, petrol/diesel), automatic only, hide summer tyres, Sweden/Norway, and "I can leave between…".
+- Your choices are remembered for next time: the trip plan, the sites, **When** and the car filters (not the "I can leave between" dates, which go out of date by themselves), and whether the map key is open.
 - **Alerts (bell):** turn it on and the map notifies you when a new trip appears that matches your filters and trip plan. It checks every 3 minutes while the tab is open. If notifications are blocked, new trips show up as a message on the page and a count in the tab title.
 - Trips that appeared since your last visit get a **New** badge.
 - **Try:** the towns with the most cars to pick up, one click each, shown until you plan a trip.
@@ -61,24 +65,47 @@ While your road is being looked up, a light runs from your start towards your de
 
 The **⇅** button next to To swaps From and To, so you can check the same trip the other way round.
 
-Clicking a trip shows **Your trip** as numbered steps, draws the train/bus legs as dotted lines, and links to Google Maps public-transport directions. Your plan and site choices are remembered next time. **Clear trip** removes the plan. If your system is set to reduce motion, everything appears without animation.
+Clicking a trip shows **Your trip** as numbered steps, draws the train/bus legs as dotted lines, and links to Google Maps public-transport directions. **Clear trip** removes the plan. If your system is set to reduce motion, everything appears without animation.
+
+**Two cars in a row.** With a From and a To, the map also looks for pairs: one car that takes you part of the way and a second one that starts where the first ends (within 15 km) and carries you further. A pair is suggested above the list when together the two cover clearly more of your journey than any single car, and when the times work: you can still pick up the second car by the time you arrive, without waiting more than half a day. It says where you change, when to set off, and how long you'd wait; each car of the pair opens its own trip, which links to the other.
+
+**Real train and bus times.** For the steps "get to the car" and "continue to your destination" the map asks a journey planner for an actual connection: "Train and bus (SJ 429): 3 h 33 min, 1 change. Leaves today 10:16, arrives 13:49." It is an example to plan with, not a ticket: check with the operator. The times come from [Transitous](https://transitous.org/sources/), a volunteer-run planner built on the operators' public timetables. It is asked only for the trip you open.
+
+## On a phone
+
+The trip list is a sheet at the bottom: drag it up and down by its handle or heading, or tap the handle. The browser's **Back** button closes what is open (trip details, or the list) instead of leaving the map.
 
 ## Live version
 
 The map also runs on GitHub Pages: **<https://daniild00.github.io/Hertz-planner/>**
 
-GitHub Pages only hosts files, and Hertz Freerider (most of the trips) doesn't let a web page read its trips directly, so a GitHub Action ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)) does the server's job:
+GitHub Pages only hosts files, and Hertz Freerider (most of the trips) and Drive4Free don't let a web page read their trips directly, so a GitHub Action ([`.github/workflows/deploy.yml`](.github/workflows/deploy.yml)) does the server's job:
 
 - It runs [`scripts/snapshot.mjs`](scripts/snapshot.mjs), which uses the same site adapters as the local server to fetch the trips, look up addresses and road shapes, and write `data/trips.json` and `data/shapes.json`.
 - It then builds the site without a server (`npm run build:pages`) and publishes it. Addresses, road shapes and each site's last good answer are kept between runs in the Actions cache, so each run only looks up what is new. A run takes about a minute.
-- In the browser, place search (Photon, with Nominatim as a backup) and the road for your trip plan (OSRM) are asked directly, since those services allow it.
+- In the browser, place search (Photon, with Nominatim as a backup), the road for your trip plan and roads missing from the published ones (OSRM) are asked directly, since those services allow it.
+- **DriveBack** does let a web page read its trips, so the page always fetches those itself: they are current for every visitor, with nothing to set up.
 - If a site doesn't answer, its trips from the last run are shown for up to a day, with the same note as the local version. If every site fails, the map that's already live stays as it is.
 
 **How old are the trips?** The Action is scheduled for every 10 minutes, but GitHub starts scheduled runs when it has room, and for this repo that has meant several hours apart. The page always says when the trips were checked, looks for a newer batch every minute, and warns when they are more than 20 minutes old.
 
-### Current trips whenever you ask
+There are two ways to get current Hertz and Drive4Free trips onto the website. The proxy is the better one; connecting a browser needs nothing outside GitHub.
 
-The only way to get current trips onto the website sooner is to start the Action, and GitHub only lets the repository's owner do that. So the owner can connect the page once, and after that:
+### Instant refresh on the website (a small proxy)
+
+[`worker/proxy.js`](worker/proxy.js) is a tiny program for [Cloudflare Workers](https://workers.cloudflare.com/) (free for this much use). It fetches the three sites' public trip feeds, and only those, and passes them on in a way a web page may read. With it the website reads all three sites itself: refresh takes a second, for every visitor and every device, and the published trips are only a fallback.
+
+1. Make a free Cloudflare account.
+2. Put the proxy online. In a terminal, from this project's `worker` folder: `npx wrangler deploy` (it asks you to log in the first time, and prints the proxy's address, like `https://free-car-trips.yourname.workers.dev`). Or, in the Cloudflare dashboard, create a new Worker and replace its code with the contents of `worker/proxy.js`.
+3. Check it: opening `<the address>/hertz` in a browser should show a page of trip data.
+4. Tell the website: in the GitHub repo, **Settings → Secrets and variables → Actions → Variables → New repository variable**, name `LIVE_PROXY_URL`, value the proxy's address.
+5. Rebuild the site: **Actions → Update the map → Run workflow**.
+
+To switch it off again, delete the variable and run the workflow.
+
+### Current trips whenever you ask (connecting a browser)
+
+Without the proxy, the only way to get current trips onto the website sooner is to start the Action, and GitHub only lets the repository's owner do that. So the owner can connect the page once, and after that:
 
 - the **refresh button**, every **new trip search**, and **opening the page** with old trips start the Action;
 - the page shows the wait ("Checking Hertz, DriveBack and Drive4Free…") and swaps in the current trips as soon as they are published, about a minute later, with a note of what changed.
@@ -106,7 +133,7 @@ drive4free.io      ─┘     one common format, cached;
                           addresses and road shapes saved in cache/
 ```
 
-- **Why a local server?** Hertz Freerider and Drive4Free don't allow other websites to read their data from the browser (no CORS headers), so the server fetches it and passes it on. Each site is asked every 2.5 minutes while the map is open, and again right away when you press refresh or search for a trip (unless it answered within the last 10 seconds). If one site is slow or down, the others still show.
+- **Why a local server?** Hertz Freerider and Drive4Free don't allow other websites to read their data from the browser (no CORS headers), so the server fetches it and passes it on. (The website's proxy does the same job for them.) Each site is asked every 2.5 minutes while the map is open, and again right away when you press refresh or search for a trip (unless it answered within the last 10 seconds). If one site is slow or down, the others still show.
 - **One format:** each site has a small adapter in `server/providers/` that turns its feed into the same stations and offers. Station ids carry the site (`hertz:SWJKG61`, `driveback:823`, `drive4free:halmstad`).
 - **Times:** everything is shown in Swedish time. Hertz sends UTC without a `Z`; DriveBack sends Swedish wall-clock time *with* a `Z` (their own pages show `13:00:00Z` as 13:00); Drive4Free sends real UTC. `server/util.mjs` handles all three.
 - **Addresses:** DriveBack and Drive4Free give street addresses (DriveBack also gives the town centre). Each address is looked up once with Photon (Nominatim as a backup), checked against the town so a same-named street elsewhere can't win, and saved in `cache/addresses.json`.
@@ -118,7 +145,8 @@ drive4free.io      ─┘     one common format, cached;
 | `server/providers/*.mjs` | One adapter per site (fetch + convert to the common format) |
 | `server/api.mjs` | The local API: trips from all sites, road-shape queue, place search |
 | `server/geo.mjs` | Place search, address lookup and fastest-road routing, all cached |
-| `server/geo-core.mjs` | Place search and routing helpers shared by the server and the browser |
+| `server/geo-core.mjs` / `server/util-core.mjs` | Place search, routing, journey-planner, time and text helpers shared by the server and the browser |
+| `worker/proxy.js` | Optional proxy for the website: passes the three trip feeds on to the page (Cloudflare Worker) |
 | `server.mjs` | Serves the built site and the API (`npm start`) |
 | `scripts/snapshot.mjs` | Makes `trips.json` and `shapes.json` for the GitHub Pages version |
 | `.github/workflows/deploy.yml` | Updates and publishes the GitHub Pages version, on a schedule and on demand |
@@ -131,6 +159,11 @@ drive4free.io      ─┘     one common format, cached;
 | `src/facts.ts` | What is worked out about a trip: drive, spare distance, latest start, identical cars |
 | `src/list.ts` / `src/filters.ts` | Sidebar list, filters and sorting |
 | `src/live.ts` / `src/connect.ts` | Website only: starting the update on GitHub, and the dialog that connects a browser |
+| `src/direct.ts` | Website only: reading the sites from the browser (DriveBack always, all three through the proxy) |
+| `src/chain.ts` | Two cars in a row: which trips connect, and how to time the change |
+| `src/transit.ts` | Real train and bus times for a trip plan |
+| `src/i18n.ts` | English and Swedish wording, side by side where it is used |
+| `e2e/` | Browser checks against stand-in sites (`npm run e2e`) |
 
 ## Develop
 
@@ -138,6 +171,7 @@ drive4free.io      ─┘     one common format, cached;
 npm install
 npm run dev        # http://localhost:5173 with hot reload (the API runs inside Vite)
 npm test           # unit tests: site adapters, times, car counting, trip planning, trip facts, address lookup
+npm run e2e        # browser checks: builds the map and clicks through it against stand-in sites (needs Edge or Chrome)
 npm run build      # type-check and build into dist/
 npm start          # serve dist/ + the API on http://localhost:3000
 npm run snapshot   # fetch the trips into dist/data/ (what the GitHub Action does)
@@ -148,5 +182,6 @@ npm run build:pages  # build the GitHub Pages version (no server; reads data/*.j
 
 - The sites' feeds are public but unofficial and can change without notice. Each site's parsing is in its own file in `server/providers/`; if one breaks, the others keep working.
 - The basemap is © OpenStreetMap contributors and © CARTO, free for non-commercial use. Road shapes and address lookups use free public OpenStreetMap services that aren't meant for heavy use, so this is a personal tool.
-- Settings: `PORT` (default 3000), `OSRM_URL` (comma-separated OSRM-compatible servers to try in order).
+- Train and bus times come from [Transitous](https://transitous.org), which is run by volunteers for open-source, non-commercial projects that ask sparingly. The map asks only for the trip you open. If you publish your own copy of this map, read their [usage policy](https://transitous.org/api/) first: it asks for the source to be public under an open-source licence.
+- Settings: `PORT` (default 3000), `OSRM_URL` (comma-separated OSRM-compatible servers to try in order), `TRANSIT_URL` (another journey planner with the same API), `CACHE_DIR` (where lookups are saved).
 - To re-draw every road from scratch, delete `cache/geometry.json`. To look addresses up again, delete `cache/addresses.json`.

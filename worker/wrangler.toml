@@ -1,0 +1,13 @@
+# Settings for putting the proxy on Cloudflare with one command, from this folder:
+#
+#   npx wrangler deploy
+#
+# See "Instant refresh on the website" in README.md.
+name = "free-car-trips"
+main = "proxy.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+# Optional: answer only pages on your own address (the feeds are public, so this is not needed)
+# [vars]
+# ALLOW_ORIGIN = "https://yourname.github.io"

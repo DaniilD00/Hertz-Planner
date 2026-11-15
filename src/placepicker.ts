@@ -1,5 +1,6 @@
 import { fetchPlaces } from './api';
 import { fold, h } from './dom';
+import { tr } from './i18n';
 import type { Place } from './plan';
 
 export interface PlacePickerOptions {
@@ -32,7 +33,7 @@ export function createPlacePicker(o: PlacePickerOptions) {
     'aria-controls': listId,
   });
   input.value = o.value?.label ?? o.text;
-  const clear = h('button', { type: 'button', class: 'place-clear', 'aria-label': `Clear ${o.label.toLowerCase()}`, hidden: !input.value }, '×');
+  const clear = h('button', { type: 'button', class: 'place-clear', 'aria-label': tr(`Clear ${o.label.toLowerCase()}`, `Rensa ${o.label.toLowerCase()}`), hidden: !input.value }, '×');
   const list = h('ul', { id: listId, class: 'suggestions', role: 'listbox', hidden: true });
   const status = h('p', { class: 'place-status', role: 'status' });
   let current: Place | null = o.value;
@@ -98,7 +99,7 @@ export function createPlacePicker(o: PlacePickerOptions) {
       items = [...local, ...extra].slice(0, 7);
       render();
     } catch {
-      if (mine === seq && !items.length) status.textContent = 'Place search isn’t answering. Try a town with a pick-up point.';
+      if (mine === seq && !items.length) status.textContent = tr('Place search isn’t answering. Try a town with a pick-up point.', 'Platssökningen svarar inte. Prova en ort med ett hämtställe.');
     } finally {
       if (mine === seq) el.classList.remove('searching');
     }
@@ -149,18 +150,21 @@ export function createPlacePicker(o: PlacePickerOptions) {
         {
           type: 'button',
           class: 'icon-btn locate',
-          'aria-label': 'Use my current location',
-          title: 'Use my current location',
+          'aria-label': tr('Use my current location', 'Använd min nuvarande plats'),
+          title: tr('Use my current location', 'Använd min nuvarande plats'),
           onclick: () => {
             if (!('geolocation' in navigator)) {
-              status.textContent = 'This browser can’t share your location. Type a town instead.';
+              status.textContent = tr('This browser can’t share your location. Type a town instead.', 'Webbläsaren kan inte dela din plats. Skriv en ort i stället.');
               return;
             }
-            status.textContent = 'Finding you…';
+            status.textContent = tr('Finding you…', 'Letar upp dig…');
             navigator.geolocation.getCurrentPosition(
-              (pos) => pick({ label: 'My location', detail: 'From your device', lat: pos.coords.latitude, lon: pos.coords.longitude }),
+              (pos) => pick({ label: tr('My location', 'Min plats'), detail: tr('From your device', 'Från din enhet'), lat: pos.coords.latitude, lon: pos.coords.longitude }),
               (err) => {
-                status.textContent = err.code === err.PERMISSION_DENIED ? 'Location access was blocked. Type a town instead.' : 'Couldn’t get your location. Type a town instead.';
+                status.textContent =
+                  err.code === err.PERMISSION_DENIED
+                    ? tr('Location access was blocked. Type a town instead.', 'Åtkomst till platsen blockerades. Skriv en ort i stället.')
+                    : tr('Couldn’t get your location. Type a town instead.', 'Kunde inte hämta din plats. Skriv en ort i stället.');
               },
               { enableHighAccuracy: false, timeout: 10000, maximumAge: 300000 },
             );

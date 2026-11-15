@@ -1,8 +1,10 @@
-import { KIND_LABEL } from './carinfo';
-import { h, plural, prefersReducedMotion } from './dom';
+import { KIND_LABEL, tagText } from './carinfo';
+import type { Chain } from './chain';
+import { h, prefersReducedMotion } from './dom';
 import { driveOf, modelsLine, type Road } from './facts';
 import { activeExtraFilters, defaultFilters, type Filters, type KindFilter, type SortKey, type When } from './filters';
-import { fmtAgo, fmtKm, fmtMinutes, fmtSpan, fmtWhen } from './format';
+import { fmtAgo, fmtKm, fmtMinutes, fmtSpan, fmtWhenMid } from './format';
+import { lang, nCars, nRoutes, nTrips, setLang, tr } from './i18n';
 import { icon, logo } from './icons';
 import { createPlacePicker } from './placepicker';
 import { planMode, type Place, type PlanMatch, type PlanMode } from './plan';
@@ -14,9 +16,9 @@ import type { Corridor, Model, ProviderId, ProviderStatus, Station } from './typ
 const PLAN_KEY = 'hertz-planner.plan';
 const TIP_KEY = 'free-car-trips.tip-seen';
 const RADIUS_LABEL: Record<PlanMode, [string, string]> = {
-  near: ['Pick up within', 'of you'],
-  arrive: ['Drop off within', 'of your destination'],
-  route: ['Pick up and drop off within', 'of your route'],
+  near: [tr('Pick up within', 'Hämta inom'), tr('of you', 'från dig')],
+  arrive: [tr('Drop off within', 'Lämna inom'), tr('of your destination', 'från ditt mål')],
+  route: [tr('Pick up and drop off within', 'Hämta och lämna inom'), tr('of your route', 'från din rutt')],
 };
 
 function loadSavedPlan(): Partial<Filters> {
@@ -26,11 +28,18 @@ function loadSavedPlan(): Partial<Filters> {
     const ok = (p: unknown): p is Place => !!p && typeof (p as Place).lat === 'number' && typeof (p as Place).lon === 'number' && typeof (p as Place).label === 'string';
     const providers = defaultFilters().providers;
     if (v.providers && typeof v.providers === 'object') for (const [k, on] of Object.entries(v.providers)) if (isProvider(k)) providers[k] = on !== false;
+    const d = defaultFilters();
     return {
       fromPlace: ok(v.fromPlace) ? v.fromPlace : null,
       toPlace: ok(v.toPlace) ? v.toPlace : null,
       radiusKm: typeof v.radiusKm === 'number' ? Math.min(300, Math.max(5, v.radiusKm)) : 50,
       providers,
+      // (not the "I can leave between" dates: those go out of date by themselves)
+      when: ['any', 'now', 'today', 'tomorrow', 'weekend'].includes(v.when) ? v.when : d.when,
+      kind: ['any', 'electric', 'plugin', 'fuel'].includes(v.kind) ? v.kind : d.kind,
+      automatic: v.automatic === true,
+      hideSummer: v.hideSummer === true,
+      countries: { se: v.countries?.se !== false, no: v.countries?.no !== false },
     };
   } catch {
     return {};
@@ -39,7 +48,20 @@ function loadSavedPlan(): Partial<Filters> {
 
 function savePlan(f: Filters) {
   try {
-    localStorage.setItem(PLAN_KEY, JSON.stringify({ fromPlace: f.fromPlace, toPlace: f.toPlace, radiusKm: f.radiusKm, providers: f.providers }));
+    localStorage.setItem(
+      PLAN_KEY,
+      JSON.stringify({
+        fromPlace: f.fromPlace,
+        toPlace: f.toPlace,
+        radiusKm: f.radiusKm,
+        providers: f.providers,
+        when: f.when,
+        kind: f.kind,
+        automatic: f.automatic,
+        hideSummer: f.hideSummer,
+        countries: f.countries,
+      }),
+    );
   } catch {
     /* storage unavailable: the plan just won't be remembered */
   }
@@ -64,7 +86,12 @@ export interface SidebarHandlers {
   onToggleAlerts(): void;
   /** the website's "current trips on demand" link was pressed */
   onOpenLive(): void;
+  /** phone: you pulled the trip list up or pushed it down */
+  onSheet(open: boolean): void;
 }
+
+/** Phone: how much of the trip list stays in view when it's down (matches the CSS). */
+const SHEET_PEEK = 128;
 
 /**
  * Website only: whether this browser can ask GitHub for current trips. `available`: it could, once connected.
@@ -110,6 +137,7 @@ export class Sidebar {
     extraCount: HTMLElement;
     focus: HTMLElement;
     planNote: HTMLElement;
+    chains: HTMLElement;
     radius: HTMLElement;
     radiusLabel: HTMLElement;
     radiusOut: HTMLElement;
@@ -134,6 +162,7 @@ export class Sidebar {
   private shownCars: number | null = null;
   private providersSig = '';
   private quickSig = '';
+  private chainsSig = '';
   private errorText: string | null = null;
 
   constructor(
@@ -199,7 +228,7 @@ export class Sidebar {
     return [...byPlace.entries()]
       .map(([label, list]) => ({
         label,
-        detail: list.length === 1 ? `${PROVIDERS[list[0].provider].short}: ${list[0].short}` : `${list.length} pick-up points`,
+        detail: list.length === 1 ? `${PROVIDERS[list[0].provider].short}: ${list[0].short}` : tr(`${list.length} pick-up points`, `${list.length} hämtställen`),
         lat: list.reduce((a, s) => a + s.lat, 0) / list.length,
         lon: list.reduce((a, s) => a + s.lon, 0) / list.length,
         cars: list.reduce((a, s) => a + s.outCars, 0),
@@ -248,7 +277,7 @@ export class Sidebar {
         },
       }).el;
 
-    const radiusInput = h('input', { type: 'range', min: '5', max: '300', step: '5', value: String(f.radiusKm), 'aria-label': 'How far you can travel to a car' });
+    const radiusInput = h('input', { type: 'range', min: '5', max: '300', step: '5', value: String(f.radiusKm), 'aria-label': tr('How far you can travel to a car', 'Hur långt du kan ta dig till en bil') });
     const radiusLabel = h('span', { class: 'field-label' });
     const radiusOut = h('output', { class: 'radius-out' });
     let radiusTimer = 0;
@@ -261,14 +290,14 @@ export class Sidebar {
     const radius = h('div', { class: 'radius', hidden: true }, h('p', { class: 'radius-head' }, radiusLabel, ' ', radiusOut), radiusInput);
     const planNote = h('div', { class: 'plan-note', hidden: true, 'aria-live': 'polite' });
     const kinds: [KindFilter, string][] = [
-      ['any', 'Any'],
-      ['electric', 'Electric'],
-      ['plugin', 'Hybrid'],
-      ['fuel', 'Petrol / diesel'],
+      ['any', tr('Any', 'Alla')],
+      ['electric', tr('Electric', 'El')],
+      ['plugin', tr('Hybrid', 'Hybrid')],
+      ['fuel', tr('Petrol / diesel', 'Bensin / diesel')],
     ];
     const kindGroup = h(
       'div',
-      { class: 'segmented', role: 'radiogroup', 'aria-label': 'Car type' },
+      { class: 'segmented fit', role: 'radiogroup', 'aria-label': tr('Car type', 'Biltyp') },
       kinds.map(([value, label]) => {
         const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(f.kind === value), 'data-value': value }, label);
         b.addEventListener('click', () => {
@@ -279,8 +308,8 @@ export class Sidebar {
         return b;
       }),
     );
-    const leaveFrom = h('input', { type: 'datetime-local', 'aria-label': 'Earliest departure' });
-    const leaveTo = h('input', { type: 'datetime-local', 'aria-label': 'Latest departure' });
+    const leaveFrom = h('input', { type: 'datetime-local', 'aria-label': tr('Earliest departure', 'Tidigaste avresa') });
+    const leaveTo = h('input', { type: 'datetime-local', 'aria-label': tr('Latest departure', 'Senaste avresa') });
     const onLeave = () => {
       f.leaveFrom = fromLocalInput(leaveFrom.value);
       f.leaveTo = fromLocalInput(leaveTo.value);
@@ -293,11 +322,11 @@ export class Sidebar {
 
     // When can you pick the car up? (a car fits if its pickup window overlaps the choice)
     const whens: [When, string][] = [
-      ['any', 'Any time'],
-      ['now', 'Now'],
-      ['today', 'Today'],
-      ['tomorrow', 'Tomorrow'],
-      ['weekend', 'Weekend'],
+      ['any', tr('Any time', 'Alla')],
+      ['now', tr('Now', 'Nu')],
+      ['today', tr('Today', 'I dag')],
+      ['tomorrow', tr('Tomorrow', 'I morgon')],
+      ['weekend', tr('Weekend', 'Helgen')],
     ];
     const whenGroup = h(
       'div',
@@ -313,18 +342,18 @@ export class Sidebar {
       }),
     );
     const providerChips = h('div', { class: 'provider-chips' });
-    const quick = h('div', { class: 'quick', hidden: true, role: 'group', 'aria-label': 'Towns with the most cars to pick up' });
+    const quick = h('div', { class: 'quick', hidden: true, role: 'group', 'aria-label': tr('Towns with the most cars to pick up', 'Orter med flest bilar att hämta') });
 
     const sort = h(
       'select',
-      { 'aria-label': 'Sort routes' },
+      { 'aria-label': tr('Sort routes', 'Sortera rutter') },
       ([
-        ['plan', 'Best for my trip'],
-        ['status', 'Available first'],
-        ['expiry', 'Ending soonest'],
-        ['cars', 'Most cars'],
-        ['distance', 'Longest drive'],
-        ['short', 'Shortest drive'],
+        ['plan', tr('Best for my trip', 'Bäst för min resa')],
+        ['status', tr('Available first', 'Tillgängliga först')],
+        ['expiry', tr('Ending soonest', 'Slutar snarast')],
+        ['cars', tr('Most cars', 'Flest bilar')],
+        ['distance', tr('Longest drive', 'Längst körning')],
+        ['short', tr('Shortest drive', 'Kortast körning')],
       ] as [SortKey, string][]).map(([v, label]) => h('option', { value: v }, label)),
     );
     sort.addEventListener('change', () => {
@@ -334,7 +363,7 @@ export class Sidebar {
 
     const refresh = h(
       'button',
-      { type: 'button', class: 'icon-btn refresh', 'aria-label': 'Check for current trips', title: 'Check for current trips', onclick: () => this.handlers.onRefresh() },
+      { type: 'button', class: 'icon-btn refresh', 'aria-label': tr('Check for current trips', 'Hämta aktuella resor'), title: tr('Check for current trips', 'Hämta aktuella resor'), onclick: () => this.handlers.onRefresh() },
       icon('refresh'),
     );
     // Turn the trip around: From becomes To and To becomes From
@@ -343,8 +372,8 @@ export class Sidebar {
       {
         type: 'button',
         class: 'icon-btn swap',
-        'aria-label': 'Swap From and To',
-        title: 'Swap From and To (the same trip the other way)',
+        'aria-label': tr('Swap From and To', 'Byt plats på Från och Till'),
+        title: tr('Swap From and To (the same trip the other way)', 'Byt plats på Från och Till (samma resa åt andra hållet)'),
         disabled: !f.fromPlace && !f.toPlace,
         onclick: () => this.swapPlaces(),
       },
@@ -356,8 +385,8 @@ export class Sidebar {
         type: 'button',
         class: 'icon-btn bell',
         'aria-pressed': String(this.alertsOn),
-        'aria-label': 'Alert me about new trips that match my filters',
-        title: 'Alert me about new trips that match my filters',
+        'aria-label': tr('Alert me about new trips that match my filters', 'Meddela mig om nya resor som matchar mina filter'),
+        title: tr('Alert me about new trips that match my filters', 'Meddela mig om nya resor som matchar mina filter'),
         onclick: () => this.handlers.onToggleAlerts(),
       },
       icon('bell'),
@@ -366,35 +395,37 @@ export class Sidebar {
     const list = h('ul', { class: 'route-list', id: 'route-list' });
     list.addEventListener('mouseleave', () => this.handlers.onHover(null));
 
-    const sheetToggle = h('button', { type: 'button', class: 'sheet-handle', 'aria-label': 'Show or hide the trip list', 'aria-expanded': String(this.root.classList.contains('open')) });
+    const sheetToggle = h('button', { type: 'button', class: 'sheet-handle', 'aria-label': tr('Show or hide the trip list', 'Visa eller dölj reselistan'), 'aria-expanded': String(this.root.classList.contains('open')) });
     sheetToggle.addEventListener('click', () => {
-      const open = this.root.classList.toggle('open');
-      sheetToggle.setAttribute('aria-expanded', String(open));
+      if (this.justDragged) return; // the tap that ends a drag isn't a second request
+      const open = !this.root.classList.contains('open');
+      this.setSheet(open);
+      this.handlers.onSheet(open);
     });
 
     const form = h(
       'form',
       { class: 'filters', onsubmit: (e: Event) => e.preventDefault() },
-      h('div', { class: 'places' }, place('From', 'from', 'Where are you?', true), place('To', 'to', 'Anywhere', false, swap)),
+      h('div', { class: 'places' }, place(tr('From', 'Från'), 'from', tr('Where are you?', 'Var är du?'), true), place(tr('To', 'Till'), 'to', tr('Anywhere', 'Var som helst'), false, swap)),
       quick,
       radius,
-      h('div', { class: 'when-row' }, h('span', { class: 'field-label', id: 'hp-when-label' }, 'When'), whenGroup),
-      h('div', { class: 'provider-row', role: 'group', 'aria-label': 'Sites to show' }, providerChips),
+      h('div', { class: 'when-row' }, h('span', { class: 'field-label', id: 'hp-when-label' }, tr('When', 'När')), whenGroup),
+      h('div', { class: 'provider-row', role: 'group', 'aria-label': tr('Sites to show', 'Sajter att visa') }, providerChips),
       h(
         'details',
         { class: 'more-filters' },
-        h('summary', null, h('span', { class: 'chev', 'aria-hidden': 'true' }), 'More filters', extraCount),
+        h('summary', null, h('span', { class: 'chev', 'aria-hidden': 'true' }), tr('More filters', 'Fler filter'), extraCount),
         h(
           'div',
           { class: 'more-body' },
-          h('div', { class: 'filter-block' }, h('p', { class: 'filter-label' }, 'Car type'), kindGroup),
-          h('div', { class: 'filter-block toggles' }, toggle('Automatic only', 'automatic'), toggle('Hide summer-tyre cars', 'hideSummer')),
-          h('div', { class: 'filter-block' }, h('p', { class: 'filter-label' }, 'Pick up in'), h('div', { class: 'toggles' }, country('Sweden', 'se'), country('Norway', 'no'))),
+          h('div', { class: 'filter-block' }, h('p', { class: 'filter-label' }, tr('Car type', 'Biltyp')), kindGroup),
+          h('div', { class: 'filter-block toggles' }, toggle(tr('Automatic only', 'Bara automat'), 'automatic'), toggle(tr('Hide summer-tyre cars', 'Dölj bilar med sommardäck'), 'hideSummer')),
+          h('div', { class: 'filter-block' }, h('p', { class: 'filter-label' }, tr('Pick up in', 'Hämta i')), h('div', { class: 'toggles' }, country(tr('Sweden', 'Sverige'), 'se'), country(tr('Norway', 'Norge'), 'no'))),
           h(
             'div',
             { class: 'filter-block' },
-            h('p', { class: 'filter-label' }, 'I can leave between'),
-            h('div', { class: 'leave' }, leaveFrom, h('span', { class: 'muted' }, 'and'), leaveTo),
+            h('p', { class: 'filter-label' }, tr('I can leave between', 'Jag kan åka mellan')),
+            h('div', { class: 'leave' }, leaveFrom, h('span', { class: 'muted' }, tr('and', 'och')), leaveTo),
           ),
           h(
             'button',
@@ -403,38 +434,47 @@ export class Sidebar {
               class: 'btn-ghost',
               onclick: () => this.reset(),
             },
-            'Reset filters',
+            tr('Reset filters', 'Återställ filter'),
           ),
         ),
       ),
     );
     const focus = h('div', { class: 'focus-note', hidden: true });
+    const chains = h('div', { class: 'chains', hidden: true });
     const tip = h('div', { class: 'tip', hidden: true });
 
     const carsNow = h('strong', { class: 'hero-num' }, this.shownCars === null ? '–' : String(this.shownCars));
     if (this.shownCars !== null) carsNow.dataset.value = String(this.shownCars);
-    const subText = h('span', { class: 'sub-text' }, 'Loading trips from Hertz Freerider, DriveBack and Drive4Free…');
+    const subText = h('span', { class: 'sub-text' }, tr('Loading trips from Hertz Freerider, DriveBack and Drive4Free…', 'Hämtar resor från Hertz Freerider, DriveBack och Drive4Free…'));
     const liveDot = h('span', { class: 'live-dot', 'aria-hidden': 'true' });
     const liveLink = h('button', { type: 'button', class: 'link live-link', hidden: true, onclick: () => this.handlers.onOpenLive() });
     const syncLabel = h('span', { class: 'sync-label' });
     const syncRow = h('p', { class: 'sync', role: 'status', hidden: true }, syncLabel);
     const progress = h('div', { class: 'side-progress', 'aria-hidden': 'true' }, h('i'));
+    // The button names the other language, in that language
+    const other = lang === 'sv' ? 'en' : 'sv';
+    const langSwitch = h(
+      'button',
+      { type: 'button', class: 'icon-btn lang-switch', lang: other, 'aria-label': other === 'sv' ? 'Byt till svenska' : 'Switch to English', title: other === 'sv' ? 'Byt till svenska' : 'Switch to English', onclick: () => setLang(other) },
+      other.toUpperCase(),
+    );
     this.root.replaceChildren(
       sheetToggle,
       h(
         'header',
         { class: 'side-head' },
-        h('div', { class: 'brand' }, logo(), h('h1', null, 'Free car trips'), bell, refresh),
-        h('p', { class: 'headline' }, carsNow, h('span', null, ' cars you can take right now')),
+        h('div', { class: 'brand' }, logo(), h('h1', null, tr('Free car trips', 'Gratis bilresor')), langSwitch, bell, refresh),
+        h('p', { class: 'headline' }, carsNow, h('span', null, tr(' cars you can take right now', ' bilar du kan ta just nu'))),
         h('p', { class: 'subline' }, liveDot, subText, liveLink),
         syncRow,
         progress,
       ),
       form,
       planNote,
+      chains,
       focus,
       tip,
-      h('div', { class: 'list-head' }, h('p', { class: 'shown', 'aria-live': 'polite' }), h('label', { class: 'sort' }, h('span', null, 'Sort'), sort)),
+      h('div', { class: 'list-head' }, h('p', { class: 'shown', 'aria-live': 'polite' }), h('label', { class: 'sort' }, h('span', null, tr('Sort', 'Sortera')), sort)),
       list,
     );
     this.els = {
@@ -451,6 +491,7 @@ export class Sidebar {
       extraCount,
       focus,
       planNote,
+      chains,
       radius,
       radiusLabel,
       radiusOut,
@@ -463,14 +504,84 @@ export class Sidebar {
       bell,
       swap,
     };
+    this.enableSheetDrag(sheetToggle, this.root.querySelector('.side-head') as HTMLElement);
     this.providersSig = '';
     this.quickSig = '';
+    this.chainsSig = '';
     this.renderProviders();
     this.syncPlanControls();
     this.setSync(this.sync);
     this.setLive(this.live);
     this.els.extraCount.textContent = activeExtraFilters(f) ? String(activeExtraFilters(f)) : '';
-    if (!this.model) this.showSkeleton('Loading trips…');
+    if (!this.model) this.showSkeleton(tr('Loading trips…', 'Hämtar resor…'));
+  }
+
+  // ---------- phone: the trip list is a sheet you pull up and push down ----------
+
+  private justDragged = false;
+  private isSheet = () => window.matchMedia('(max-width: 820px)').matches;
+
+  /** Pull the trip list up or push it down (phone layout). */
+  setSheet(open: boolean) {
+    this.root.classList.toggle('open', open);
+    this.root.querySelector('.sheet-handle')?.setAttribute('aria-expanded', String(open));
+  }
+
+  isSheetOpen() {
+    return this.isSheet() && this.root.classList.contains('open');
+  }
+
+  /**
+   * The list follows your finger when you drag its handle or heading, and settles up or down when you let go:
+   * the way you flicked it, or whichever is nearer.
+   */
+  private enableSheetDrag(handle: HTMLElement, head: HTMLElement) {
+    const root = this.root;
+    let drag: { id: number; startY: number; base: number; max: number; lastY: number; lastT: number; speed: number; moved: boolean } | null = null;
+    const offsetAt = (y: number) => Math.min(drag!.max, Math.max(0, drag!.base + y - drag!.startY));
+    const down = (e: PointerEvent) => {
+      if (!this.isSheet() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      // the buttons in the heading (bell, refresh) keep working
+      if (e.currentTarget !== handle && (e.target as Element).closest('button, a, input, select')) return;
+      const max = Math.max(0, root.offsetHeight - SHEET_PEEK);
+      drag = { id: e.pointerId, startY: e.clientY, base: root.classList.contains('open') ? 0 : max, max, lastY: e.clientY, lastT: e.timeStamp, speed: 0, moved: false };
+      // keep getting the moves once the finger has left the handle (it leaves at once: the handle is thin)
+      (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    };
+    const move = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      if (!drag.moved) {
+        if (Math.abs(e.clientY - drag.startY) < 6) return; // still a tap
+        drag.moved = true;
+        root.classList.add('dragging');
+      }
+      const dt = e.timeStamp - drag.lastT;
+      if (dt > 0) drag.speed = (e.clientY - drag.lastY) / dt;
+      drag.lastY = e.clientY;
+      drag.lastT = e.timeStamp;
+      root.style.transform = `translateY(${offsetAt(e.clientY)}px)`;
+    };
+    const up = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      const d = drag;
+      const offset = offsetAt(e.clientY);
+      drag = null;
+      if (!d.moved) return; // a tap: the handle's own click toggles the list
+      root.classList.remove('dragging');
+      root.style.transform = '';
+      this.justDragged = true;
+      window.setTimeout(() => (this.justDragged = false), 50);
+      const open = Math.abs(d.speed) > 0.35 ? d.speed < 0 : offset < d.max / 2;
+      const was = root.classList.contains('open');
+      this.setSheet(open);
+      if (open !== was) this.handlers.onSheet(open);
+    };
+    for (const el of [handle, head]) {
+      el.addEventListener('pointerdown', down);
+      el.addEventListener('pointermove', move);
+      el.addEventListener('pointerup', up);
+      el.addEventListener('pointercancel', up);
+    }
   }
 
   /** Provider toggles: colour dot, name and how many cars each site has right now. */
@@ -482,18 +593,24 @@ export class Sidebar {
       const st = this.statuses.find((x) => x.id === id);
       const cars = byProvider?.[id]?.cars ?? 0;
       let state = '';
-      let title = `${meta.name}: ${plural(cars, 'car', 'cars')}. Click to ${f.providers[id] ? 'hide' : 'show'} these trips.`;
+      let title = tr(
+        `${meta.name}: ${nCars(cars)}. Click to ${f.providers[id] ? 'hide' : 'show'} these trips.`,
+        `${meta.name}: ${nCars(cars)}. Klicka för att ${f.providers[id] ? 'dölja' : 'visa'} de här resorna.`,
+      );
       if (st?.loading || !this.model) {
         state = 'loading';
-        title = `${meta.name}: loading trips…`;
+        title = tr(`${meta.name}: loading trips…`, `${meta.name}: hämtar resor…`);
       } else if (st?.error && !st.stale) {
         state = 'error';
-        title = `${meta.name} couldn't be reached (${st.error}).`;
+        title = tr(`${meta.name} couldn't be reached (${st.error}).`, `${meta.name} gick inte att nå (${st.error}).`);
       } else if (st?.stale) {
         state = 'stale';
-        title = `${meta.name} didn't answer the last check, so these are its trips from ${st.fetchedAt ? fmtAgo(new Date(st.fetchedAt)) : 'earlier'}.`;
+        title = tr(
+          `${meta.name} didn't answer the last check, so these are its trips from ${st.fetchedAt ? fmtAgo(new Date(st.fetchedAt)) : 'earlier'}.`,
+          `${meta.name} svarade inte vid senaste kontrollen. Resorna hämtades ${st.fetchedAt ? fmtAgo(new Date(st.fetchedAt)) : 'tidigare'}.`,
+        );
       }
-      if (st?.unplaced) title += ` ${plural(st.unplaced, 'trip', 'trips')} couldn't be placed on the map.`;
+      if (st?.unplaced) title += tr(` ${nTrips(st.unplaced)} couldn't be placed on the map.`, ` ${nTrips(st.unplaced)} kunde inte placeras på kartan.`);
       return { id, meta, state, title, count: state === 'loading' ? '…' : state === 'error' ? '!' : String(cars), on: f.providers[id] };
     });
     // render() calls this on every refresh: only rebuild the chips when something about them changed
@@ -535,7 +652,7 @@ export class Sidebar {
     this.els.quick.hidden = top.length < 2;
     if (top.length < 2) return;
     this.els.quick.replaceChildren(
-      h('span', { class: 'field-label' }, 'Try'),
+      h('span', { class: 'field-label' }, tr('Try', 'Testa')),
       h(
         'div',
         { class: 'quick-chips' },
@@ -545,7 +662,7 @@ export class Sidebar {
             {
               type: 'button',
               class: 'qchip',
-              title: `Show trips you can pick up near ${p.label}`,
+              title: tr(`Show trips you can pick up near ${p.label}`, `Visa resor du kan hämta nära ${p.label}`),
               onclick: () => {
                 this.filters.fromPlace = { label: p.label, detail: p.detail, lat: p.lat, lon: p.lon };
                 this.filters.from = '';
@@ -571,12 +688,12 @@ export class Sidebar {
       h(
         'p',
         null,
-        h('strong', null, 'New here? '),
-        'Type where you are in ',
-        h('em', null, 'From'),
-        ' to find free trips near you, or click a line on the map.',
+        h('strong', null, tr('New here? ', 'Ny här? ')),
+        tr('Type where you are in ', 'Skriv var du är i '),
+        h('em', null, tr('From', 'Från')),
+        tr(' to find free trips near you, or click a line on the map.', ' för att hitta gratisresor nära dig, eller klicka på en linje på kartan.'),
       ),
-      h('button', { type: 'button', class: 'btn-small', onclick: () => this.dismissTip() }, 'Got it'),
+      h('button', { type: 'button', class: 'btn-small', onclick: () => this.dismissTip() }, tr('Got it', 'Okej')),
     );
   }
 
@@ -598,8 +715,11 @@ export class Sidebar {
     this.alertsOn = on;
     this.els.bell.setAttribute('aria-pressed', String(on));
     this.els.bell.title = on
-      ? 'Alerts are on: you get a notification when a new trip matches your filters (keep this tab open). Click to turn off.'
-      : 'Alert me about new trips that match my filters';
+      ? tr(
+          'Alerts are on: you get a notification when a new trip matches your filters (keep this tab open). Click to turn off.',
+          'Aviseringar är på: du får ett meddelande när en ny resa matchar dina filter (ha fliken öppen). Klicka för att stänga av.',
+        )
+      : tr('Alert me about new trips that match my filters', 'Meddela mig om nya resor som matchar mina filter');
   }
 
   /** One line under the filters describing the trip being planned. `busy`: the road is still being looked up. */
@@ -624,7 +744,73 @@ export class Sidebar {
             this.placesChanged();
           },
         },
-        'Clear trip',
+        tr('Clear trip', 'Rensa resan'),
+      ),
+    );
+  }
+
+  /**
+   * Two cars in a row that together cover more of your trip than any single car (trip plan with From and To).
+   * `totalKm`: the length of your whole journey.
+   */
+  setChains(chains: Chain[], totalKm: number, now: Date) {
+    const el = this.els.chains;
+    const startText = (c: Chain) => (c.startAt.getTime() - now.getTime() < 10 * 60000 ? tr('now', 'nu') : fmtWhenMid(c.startAt, now));
+    const lines = chains.map((c) => ({
+      c,
+      title: `${c.first.from.place} → ${c.first.to.place} → ${c.second.to.place}`,
+      covers: tr(`The two cars cover ${fmtKm(c.carKm)} of your ${fmtKm(totalKm)}.`, `De två bilarna täcker ${fmtKm(c.carKm)} av dina ${fmtKm(totalKm)}.`),
+      change:
+        tr(
+          `Change in ${c.first.to.place}${c.hopKm >= 1 ? ` (${fmtKm(c.hopKm)} between the cars)` : ''}. `,
+          `Byte i ${c.first.to.place}${c.hopKm >= 1 ? ` (${fmtKm(c.hopKm)} mellan bilarna)` : ''}. `,
+        ) +
+        (c.waitMin < 5
+          ? tr(`Set off ${startText(c)} and the second car is ready when you get there.`, `Åk ${startText(c)} så står den andra bilen redo när du kommer fram.`)
+          : tr(
+              `Set off ${startText(c)}; you wait about ${fmtSpan(c.waitMin * 60000)} for the second car.`,
+              `Åk ${startText(c)}; du väntar ungefär ${fmtSpan(c.waitMin * 60000)} på den andra bilen.`,
+            )),
+    }));
+    // render() calls this on every refresh: only rebuild when something about the suggestions changed
+    const sig = JSON.stringify(lines.map((l) => [l.c.first.id, l.c.second.id, l.covers, l.change]));
+    if (sig === this.chainsSig) return;
+    this.chainsSig = sig;
+    el.hidden = !lines.length;
+    if (!lines.length) return;
+    const leg = (n: number, c: Corridor) => {
+      const btn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'chain-leg',
+          'data-provider': c.provider,
+          title: tr('Show this trip', 'Visa den här resan'),
+          onclick: () => this.handlers.onSelect(c.id),
+          onmouseenter: () => this.handlers.onHover(c.id),
+          onmouseleave: () => this.handlers.onHover(null),
+          onfocus: () => this.handlers.onHover(c.id),
+        },
+        h('span', { class: 'chain-num', 'aria-hidden': 'true' }, String(n)),
+        h('span', { class: 'chain-leg-name' }, `${c.from.place} → ${c.to.place}`),
+        h('span', { class: 'ptag', 'data-provider': c.provider }, PROVIDERS[c.provider].short),
+      );
+      return setLineVars(btn, c.provider, c.shade);
+    };
+    el.replaceChildren(
+      h('p', { class: 'chains-title' }, tr('Two cars in a row get you further', 'Två bilar i rad tar dig längre')),
+      h(
+        'ul',
+        null,
+        lines.map((l) =>
+          h(
+            'li',
+            { class: 'chain' },
+            h('p', { class: 'chain-title' }, l.title),
+            h('p', { class: 'chain-note' }, l.covers, ' ', l.change),
+            h('div', { class: 'chain-legs' }, leg(1, l.c.first), leg(2, l.c.second)),
+          ),
+        ),
       ),
     );
   }
@@ -671,8 +857,11 @@ export class Sidebar {
     this.live = state;
     const el = this.els.liveLink;
     el.hidden = !state;
-    el.textContent = state === 'connected' ? 'On demand: on' : 'Get current trips';
-    el.title = state === 'connected' ? 'This browser asks GitHub for current trips when you refresh or search. Click to change.' : 'How to get current trips whenever you ask';
+    el.textContent = state === 'connected' ? tr('On demand: on', 'På begäran: på') : tr('Get current trips', 'Få aktuella resor');
+    el.title =
+      state === 'connected'
+        ? tr('This browser asks GitHub for current trips when you refresh or search. Click to change.', 'Den här webbläsaren ber GitHub om aktuella resor när du uppdaterar eller söker. Klicka för att ändra.')
+        : tr('How to get current trips whenever you ask', 'Så får du aktuella resor när du vill');
   }
 
   /** The refresh button spins while trips are fetched; a longer wait gets a line of text and a progress bar. */
@@ -733,8 +922,9 @@ export class Sidebar {
     if (!this.model || this.errorText) return;
     const t = this.model.totals;
     const { word, stale, pending } = this.freshness;
-    const age = pending ? 'Checking the sites…' : this.lastFetched ? `${word} ${fmtAgo(this.lastFetched)}.` : '';
-    this.els.subText.textContent = `${plural(t.cars, 'car', 'cars')} on ${plural(t.routes, 'route', 'routes')}. ${age}`;
+    const said = word === 'Updated' ? tr('Updated', 'Uppdaterat') : tr('Checked', 'Kontrollerat');
+    const age = pending ? tr('Checking the sites…', 'Kontrollerar sajterna…') : this.lastFetched ? `${said} ${fmtAgo(this.lastFetched)}.` : '';
+    this.els.subText.textContent = `${nCars(t.cars)} ${tr('on', 'på')} ${nRoutes(t.routes)}. ${age}`;
     this.els.liveDot.classList.toggle('stale', stale);
     this.els.liveDot.classList.add('on');
   }
@@ -745,7 +935,7 @@ export class Sidebar {
     this.els.liveDot.classList.remove('on');
     if (!this.model) {
       this.els.shown.textContent = '';
-      this.els.list.replaceChildren(h('li', { class: 'empty' }, h('p', null, message), h('button', { type: 'button', class: 'btn-ghost', onclick: () => this.handlers.onRefresh() }, 'Try again')));
+      this.els.list.replaceChildren(h('li', { class: 'empty' }, h('p', null, message), h('button', { type: 'button', class: 'btn-ghost', onclick: () => this.handlers.onRefresh() }, tr('Try again', 'Försök igen'))));
     }
   }
 
@@ -754,8 +944,8 @@ export class Sidebar {
     el.hidden = !station;
     if (station) {
       el.replaceChildren(
-        h('span', null, 'Showing trips to and from ', h('strong', null, stationLabel(station))),
-        h('button', { type: 'button', class: 'link', onclick: () => this.handlers.onClearFocus() }, 'Show all'),
+        h('span', null, tr('Showing trips to and from ', 'Visar resor till och från '), h('strong', null, stationLabel(station))),
+        h('button', { type: 'button', class: 'link', onclick: () => this.handlers.onClearFocus() }, tr('Show all', 'Visa alla')),
       );
     }
   }
@@ -785,11 +975,11 @@ export class Sidebar {
     this.rows.clear();
     if (searching) {
       this.rowIds.clear();
-      this.showSkeleton('Finding trips along your road…', 'Searching…');
+      this.showSkeleton(tr('Finding trips along your road…', 'Letar resor längs din väg…'), tr('Searching…', 'Söker…'));
       return;
     }
     const cars = new Set(corridors.flatMap((c) => c.cars.map((x) => x.offerId))).size;
-    this.els.shown.textContent = `${plural(corridors.length, 'route', 'routes')} with ${plural(cars, 'car', 'cars')}`;
+    this.els.shown.textContent = `${nRoutes(corridors.length)} ${tr('with', 'med')} ${nCars(cars)}`;
     if (!corridors.length) {
       this.rowIds.clear();
       const mode = planMode(this.filters.fromPlace, this.filters.toPlace);
@@ -799,11 +989,27 @@ export class Sidebar {
           'li',
           { class: 'empty' },
           h('span', { class: 'empty-art', 'aria-hidden': 'true' }),
-          h('p', null, mode ? `No trips fit within ${this.filters.radiusKm} km right now.` : 'No trips match these filters.'),
-          h('p', { class: 'muted small' }, mode ? 'New trips appear all day. Turn on alerts with the bell to hear about the next one.' : 'Try another day or site, or clear the filters.'),
+          h(
+            'p',
+            null,
+            mode
+              ? tr(`No trips fit within ${this.filters.radiusKm} km right now.`, `Inga resor passar inom ${this.filters.radiusKm} km just nu.`)
+              : tr('No trips match these filters.', 'Inga resor matchar filtren.'),
+          ),
+          h(
+            'p',
+            { class: 'muted small' },
+            mode
+              ? tr('New trips appear all day. Turn on alerts with the bell to hear about the next one.', 'Nya resor dyker upp hela dagen. Slå på aviseringar med klockan så får du veta när nästa kommer.')
+              : tr('Try another day or site, or clear the filters.', 'Prova en annan dag eller sajt, eller återställ filtren.'),
+          ),
           canWiden
-            ? h('button', { type: 'button', class: 'btn-ghost', onclick: () => this.widen() }, `Search within ${Math.min(300, this.filters.radiusKm * 2)} km`)
-            : h('button', { type: 'button', class: 'btn-ghost', onclick: () => this.reset() }, 'Reset filters'),
+            ? h(
+                'button',
+                { type: 'button', class: 'btn-ghost', onclick: () => this.widen() },
+                tr(`Search within ${Math.min(300, this.filters.radiusKm * 2)} km`, `Sök inom ${Math.min(300, this.filters.radiusKm * 2)} km`),
+              )
+            : h('button', { type: 'button', class: 'btn-ghost', onclick: () => this.reset() }, tr('Reset filters', 'Återställ filter')),
         ),
       );
       return;
@@ -830,13 +1036,13 @@ export class Sidebar {
             'span',
             { class: 'route-main' },
             h('span', { class: 'route-title' }, c.from.place, h('span', { class: 'route-arrow' }, ' → '), c.to.place),
-            h('span', { class: 'route-sub' }, `${c.from.short} to ${c.to.short}`),
+            h('span', { class: 'route-sub' }, `${c.from.short} ${tr('to', 'till')} ${c.to.short}`),
             h('span', { class: 'route-when' }, whenLine(c, now)),
             facts.length ? h('span', { class: 'route-facts' }, icon('road'), facts.map((t, i) => [i ? h('span', { class: 'sep', 'aria-hidden': 'true' }, '·') : null, h('span', null, t)])) : null,
             matches.has(c.id) ? h('span', { class: 'route-plan' }, planLine(matches.get(c.id)!)) : null,
             badges(c, newIds.has(c.id)),
           ),
-          h('span', { class: 'route-count' }, h('strong', null, String(c.carCount)), h('span', null, c.carCount === 1 ? 'car' : 'cars')),
+          h('span', { class: 'route-count' }, h('strong', null, String(c.carCount)), h('span', null, c.carCount === 1 ? tr('car', 'bil') : tr('cars', 'bilar'))),
         );
         setLineVars(btn, c.provider, c.shade); // the stripe matches the line's shade on the map
         this.rows.set(c.id, btn);
@@ -876,22 +1082,31 @@ export class Sidebar {
 function whenLine(c: Corridor, now: Date): string {
   if (c.status === 'now') {
     const left = c.soonestExpiry.getTime() - now.getTime();
-    return c.expiresSoon ? `Available now, ends in ${fmtSpan(left)}` : `Available now, ends ${fmtWhen(c.soonestExpiry, now)}`;
+    return c.expiresSoon
+      ? tr(`Available now, ends in ${fmtSpan(left)}`, `Tillgänglig nu, slutar om ${fmtSpan(left)}`)
+      : tr(`Available now, ends ${fmtWhenMid(c.soonestExpiry, now)}`, `Tillgänglig nu, slutar ${fmtWhenMid(c.soonestExpiry, now)}`);
   }
-  return `Opens ${fmtWhen(c.earliestFrom, now)}`;
+  return tr(`Opens ${fmtWhenMid(c.earliestFrom, now)}`, `Öppnar ${fmtWhenMid(c.earliestFrom, now)}`);
 }
 
 function planLine(m: PlanMatch): string {
-  if (m.mode === 'near') return m.pickupKm < 2 ? 'Pick-up right by you' : `Pick-up ${fmtKm(m.pickupKm)} from you`;
-  if (m.mode === 'arrive') return m.dropoffToDestKm! < 2 ? 'Drops you right at your destination' : `Drop-off ${fmtKm(m.dropoffToDestKm!)} from your destination`;
+  if (m.mode === 'near') return m.pickupKm < 2 ? tr('Pick-up right by you', 'Hämtning precis vid dig') : tr(`Pick-up ${fmtKm(m.pickupKm)} from you`, `Hämtning ${fmtKm(m.pickupKm)} från dig`);
+  if (m.mode === 'arrive') {
+    return m.dropoffToDestKm! < 2
+      ? tr('Drops you right at your destination', 'Lämnas precis vid ditt mål')
+      : tr(`Drop-off ${fmtKm(m.dropoffToDestKm!)} from your destination`, `Lämning ${fmtKm(m.dropoffToDestKm!)} från ditt mål`);
+  }
   const off = Math.max(m.pickupKm, m.dropoffOffKm ?? 0);
-  return `Car covers ${fmtKm(m.carKm!)} of your trip${off >= 2 ? `, up to ${fmtKm(off)} off your route` : ''}`;
+  return tr(
+    `Car covers ${fmtKm(m.carKm!)} of your trip${off >= 2 ? `, up to ${fmtKm(off)} off your route` : ''}`,
+    `Bilen täcker ${fmtKm(m.carKm!)} av din resa${off >= 2 ? `, upp till ${fmtKm(off)} från din rutt` : ''}`,
+  );
 }
 
 function badges(c: Corridor, isNew: boolean) {
   const items: HTMLElement[] = [h('span', { class: 'ptag', 'data-provider': c.provider }, PROVIDERS[c.provider].short)];
-  if (isNew) items.push(h('span', { class: 'badge badge-new' }, 'New'));
+  if (isNew) items.push(h('span', { class: 'badge badge-new' }, tr('New', 'Ny')));
   for (const k of c.kinds) if (k === 'electric' || k === 'plugin') items.push(h('span', { class: `badge kind-${k}` }, KIND_LABEL[k]));
-  if (c.cars.some((x) => x.tags.some((t) => t.label === 'Summer tyres'))) items.push(h('span', { class: 'badge badge-warn' }, 'Summer tyres'));
+  if (c.cars.some((x) => x.tags.some((t) => t.label === 'Summer tyres'))) items.push(h('span', { class: 'badge badge-warn' }, tagText('Summer tyres')));
   return items.length ? h('span', { class: 'badges' }, items) : null;
 }

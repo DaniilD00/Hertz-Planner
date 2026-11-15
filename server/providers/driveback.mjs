@@ -3,16 +3,17 @@
 // lands near the town they give). Times are Swedish wall-clock time stored with a "Z" — their own site shows
 // "…T13:00:00.000Z" as 13:00 — so they're read as Swedish time.
 
-import { fetchJson, tidyCase, wallTimeAsStockholm } from '../util.mjs';
+import { env, tidyCase, wallTimeAsStockholm } from '../util-core.mjs';
 
-const BASE = (process.env.DRIVEBACK_URL || 'https://www.driveback.se').replace(/\/$/, '');
+const BASE = (env.DRIVEBACK_URL || 'https://www.driveback.se').replace(/\/$/, '');
 
 export const driveback = {
   id: 'driveback',
   name: 'DriveBack',
   site: 'https://www.driveback.se/resor',
+  feed: `${BASE}/resor`,
   async fetch(ctx) {
-    const trips = await fetchJson(`${BASE}/resor`, { label: 'driveback.se' });
+    const trips = await ctx.fetchJson(driveback.feed, { label: 'driveback.se' });
     if (!Array.isArray(trips)) throw new Error('driveback.se sent an unexpected response');
     return parseDriveBack(trips, ctx.locateAddress);
   },
@@ -99,7 +100,7 @@ export async function parseDriveBack(trips, locate) {
         transmission: v.gearbox === false ? 'Automatic' : v.gearbox === true ? 'Manual' : null,
         notes: [],
         terms,
-        bookUrl: `${BASE}/resor/${t.id}/boka/${st.id}`,
+        bookUrl: `https://www.driveback.se/resor/${t.id}/boka/${st.id}`,
       });
     }
   }

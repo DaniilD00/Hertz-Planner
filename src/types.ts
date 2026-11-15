@@ -19,6 +19,8 @@ export interface WireStation {
   kiosk?: boolean;
   hours?: ([string, string] | null)[] | null; // "HH:MM" Swedish time, Monday first
   info?: { location?: string; parking?: string; return?: string; dropOff?: string; misc?: string };
+  /** the same instructions in the site's own language (Swedish or Norwegian), where it gives both */
+  infoNative?: { location?: string; parking?: string; return?: string; dropOff?: string; misc?: string };
 }
 
 export interface WireOffer {
@@ -57,7 +59,8 @@ export interface ProviderStatus {
   error: string | null;
   stale: boolean; // last refresh failed; showing older trips
   loading: boolean; // first fetch still running
-  refreshing?: boolean; // showing older trips while a newer answer is on its way (local server)
+  refreshing?: boolean; // showing older trips while a newer answer is on its way
+  live?: boolean; // website version: this page read the site itself just now (rather than using the published trips)
 }
 
 export interface RoutesResponse {
@@ -112,6 +115,10 @@ export interface CarOffer {
   offerId: string;
   model: string;
   modelLabel: string;
+  /** brand and model as you'd say them ("Volvo XC40"); '' when the site doesn't name the car */
+  name: string;
+  /** the rest of the site's model text that the chips don't already say ("B3 FWD PLUS DAR") */
+  trim: string;
   kind: CarKind;
   transmission: 'Automatic' | 'Manual' | null;
   awd: boolean;

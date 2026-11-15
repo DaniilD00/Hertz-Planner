@@ -7,6 +7,9 @@ export const NOMINATIM_URL = 'https://nominatim.openstreetmap.org';
 export const ROUTER_URLS = ['https://router.project-osrm.org', 'https://routing.openstreetmap.de/routed-car'];
 export const SEARCH_BBOX = [4, 54.5, 32, 71.5]; // Norway, Sweden, Denmark, Finland
 export const PLAN_TOLERANCE = 0.0005; // ~50 m is plenty for measuring distance to a planned route
+export const SHAPE_TOLERANCE = 0.0001; // degrees (~10 m): follows the road at street zoom, ~4x smaller than raw
+// Search hits that are a whole place rather than a street or building
+export const TOWNISH = /^(city|town|village|hamlet|suburb|quarter|neighbourhood|borough|municipality|county|state|region|administrative|locality|isolated_dwelling|island|postcode|district)$/;
 
 /** Key for a road shape between two points, shared by server and browser. Never contains a comma. */
 export function geoKey(a, b) {
@@ -84,9 +87,69 @@ export function parseOsrm(json) {
   return { coordinates: route.geometry.coordinates, km: Math.round(route.distance / 1000), min: Math.round(route.duration / 60), ...(via ? { via } : {}) };
 }
 
+/**
+ * The road of a trip as it is drawn and saved: joined to the two station dots (the router snaps the ends to the
+ * nearest road), simplified and encoded, with km, minutes and the main roads.
+ */
+export function shapeEntry(from, to, route) {
+  return {
+    p: encodePolyline(simplify([from, ...route.coordinates, to], SHAPE_TOLERANCE)),
+    km: route.km,
+    min: route.min,
+    ...(route.via ? { via: route.via } : {}),
+  };
+}
+
+/** The two ends of a road-shape key ("lat/lon>lat/lon", see geoKey) as [lon, lat] points, or null. */
+export function parseGeoKey(key) {
+  const m = /^(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)>(-?\d+(?:\.\d+)?)\/(-?\d+(?:\.\d+)?)$/.exec(key || '');
+  if (!m) return null;
+  return { from: [Number(m[2]), Number(m[1])], to: [Number(m[4]), Number(m[3])] };
+}
+
 /** A planned road (your start → your destination) as the page uses it: simplified, encoded, with km and minutes. */
 export function planEntry(from, to, route) {
   return { p: encodePolyline(simplify([from, ...route.coordinates, to], PLAN_TOLERANCE)), km: route.km, min: route.min };
+}
+
+// ---------- trains and buses ----------
+
+// Transitous (transitous.org): a community-run journey planner built on the operators' public timetables. It covers
+// Sweden and Norway, needs no key and may be asked from a web page. It is meant for open, non-commercial projects
+// that ask sparingly, so the page asks only for the trip you open, remembers the answers, and links to its sources.
+export const TRANSIT_URL = 'https://api.transitous.org/api/v5/plan';
+export const TRANSIT_SOURCES = 'https://transitous.org/sources/';
+const TRANSIT_MODES = 'RAIL,BUS,COACH,TRAM,SUBWAY,FERRY'; // everything on the ground or on water: no flights
+
+/** Journeys by train and bus between two points, leaving at `time` or later. */
+export const transitUrl = (from, to, time, base = TRANSIT_URL) =>
+  `${base}?fromPlace=${from.lat.toFixed(5)},${from.lon.toFixed(5)}&toPlace=${to.lat.toFixed(5)},${to.lon.toFixed(5)}` +
+  `&time=${encodeURIComponent(new Date(time).toISOString())}&numItineraries=4&transitModes=${TRANSIT_MODES}`;
+
+const TRANSIT_KIND = { TRAM: 'tram', SUBWAY: 'metro', METRO: 'metro', FERRY: 'ferry', BUS: 'bus', COACH: 'bus' };
+const kindOf = (mode) => TRANSIT_KIND[mode] ?? (/RAIL|LONG_DISTANCE|SUBURBAN/.test(mode) ? 'train' : 'public transport');
+
+/**
+ * The planner's answer → the journeys worth showing, soonest arrival first:
+ * { minutes, transfers, departs, arrives (ISO), kinds: ['train', 'bus'], lines: ['SJ 429'] }.
+ */
+export function parseTransit(json) {
+  const out = [];
+  for (const it of json?.itineraries || []) {
+    const rides = (it.legs || []).filter((l) => l && l.mode !== 'WALK');
+    const departs = Date.parse(it.startTime);
+    const arrives = Date.parse(it.endTime);
+    if (!rides.length || !Number.isFinite(departs) || !Number.isFinite(arrives) || arrives <= departs) continue;
+    out.push({
+      minutes: Math.round((arrives - departs) / 60000),
+      transfers: Number.isFinite(it.transfers) ? it.transfers : Math.max(0, rides.length - 1),
+      departs: new Date(departs).toISOString(),
+      arrives: new Date(arrives).toISOString(),
+      kinds: [...new Set(rides.map((l) => kindOf(String(l.mode || ''))))],
+      lines: [...new Set(rides.map((l) => [l.agencyName, l.routeShortName].filter(Boolean).join(' ').trim()).filter(Boolean))].slice(0, 3),
+    });
+  }
+  return out.sort((a, b) => Date.parse(a.arrives) - Date.parse(b.arrives) || a.transfers - b.transfers);
 }
 
 // ---------- line helpers ----------

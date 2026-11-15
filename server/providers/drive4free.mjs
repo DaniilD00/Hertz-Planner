@@ -1,17 +1,18 @@
 // Drive4Free: public JSON (the feed behind their "available trips" widget). Pickup and drop-off are free-text
 // addresses without coordinates, so each one is looked up on the map once and saved.
 
-import { endOfStockholmDay, fetchJson, slug } from '../util.mjs';
+import { endOfStockholmDay, env, slug } from '../util-core.mjs';
 
-const BASE = (process.env.DRIVE4FREE_URL || 'https://api.drive4free.io').replace(/\/$/, '');
+const BASE = (env.DRIVE4FREE_URL || 'https://api.drive4free.io').replace(/\/$/, '');
 const BOOK = 'https://app.drive4free.io/login';
 
 export const drive4free = {
   id: 'drive4free',
   name: 'Drive4Free',
   site: 'https://drive4free.io/',
+  feed: `${BASE}/api/v1/trips/public`,
   async fetch(ctx) {
-    const trips = await fetchJson(`${BASE}/api/v1/trips/public`, { label: 'drive4free.io' });
+    const trips = await ctx.fetchJson(drive4free.feed, { label: 'drive4free.io' });
     if (!Array.isArray(trips)) throw new Error('drive4free.io sent an unexpected response');
     return parseDrive4Free(trips, ctx.locateAddress);
   },

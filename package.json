@@ -1,7 +1,7 @@
 {
   "name": "hertz-planner",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Dark interactive map of free one-way car trips in Sweden and Norway (Hertz Freerider, DriveBack, Drive4Free)",
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
     "snapshot": "node scripts/snapshot.mjs",
     "start": "node server.mjs",
     "test": "vitest run",
+    "e2e": "node e2e/run.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
@@ -18,6 +19,7 @@
     "polygon-clipping": "0.15.7"
   },
   "devDependencies": {
+    "playwright-core": "1.65.1",
     "typescript": "5.9.3",
     "vite": "7.3.7",
     "vitest": "3.2.7"

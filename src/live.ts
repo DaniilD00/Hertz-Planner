@@ -7,6 +7,8 @@
 // refresh button and every new trip search start the job, and the page shows the new trips as soon as they're
 // published, about a minute later.
 
+import { tr } from './i18n';
+
 const TOKEN_KEY = 'free-car-trips.github-token';
 const ASKED_KEY = 'free-car-trips.github-asked';
 const WORKFLOW = 'deploy.yml';
@@ -93,12 +95,41 @@ export class LiveError extends Error {
 
 /** Why GitHub refused, in words someone setting this up can act on. */
 export function dispatchProblem(status: number, repo: string): LiveError {
-  if (status === 401) return new LiveError('GitHub didn’t accept that token. Check that you copied all of it and that it hasn’t expired.', true);
-  if (status === 403) return new LiveError(`That token isn’t allowed to start the update. It needs the permission “Actions: Read and write” for ${repo}.`, true);
-  if (status === 404) return new LiveError(`GitHub couldn’t find ${repo} with that token. Under “Repository access”, choose “Only select repositories” and pick ${repo}.`, true);
-  if (status === 422) return new LiveError('GitHub refused to start the update. The update job may be switched off: open the Actions tab on GitHub and press “Enable workflow”.', false);
-  if (status === 429) return new LiveError('GitHub says that was too many requests. Try again in a few minutes.', false);
-  return new LiveError(`GitHub answered ${status}, so the update didn’t start.`, false);
+  if (status === 401) {
+    return new LiveError(
+      tr('GitHub didn’t accept that token. Check that you copied all of it and that it hasn’t expired.', 'GitHub godtog inte den token. Kontrollera att du kopierade hela och att den inte har gått ut.'),
+      true,
+    );
+  }
+  if (status === 403) {
+    return new LiveError(
+      tr(
+        `That token isn’t allowed to start the update. It needs the permission “Actions: Read and write” for ${repo}.`,
+        `Den token får inte starta uppdateringen. Den behöver behörigheten ”Actions: Read and write” för ${repo}.`,
+      ),
+      true,
+    );
+  }
+  if (status === 404) {
+    return new LiveError(
+      tr(
+        `GitHub couldn’t find ${repo} with that token. Under “Repository access”, choose “Only select repositories” and pick ${repo}.`,
+        `GitHub hittade inte ${repo} med den token. Under ”Repository access” väljer du ”Only select repositories” och sedan ${repo}.`,
+      ),
+      true,
+    );
+  }
+  if (status === 422) {
+    return new LiveError(
+      tr(
+        'GitHub refused to start the update. The update job may be switched off: open the Actions tab on GitHub and press “Enable workflow”.',
+        'GitHub vägrade starta uppdateringen. Uppdateringsjobbet kan vara avstängt: öppna fliken Actions på GitHub och tryck på ”Enable workflow”.',
+      ),
+      false,
+    );
+  }
+  if (status === 429) return new LiveError(tr('GitHub says that was too many requests. Try again in a few minutes.', 'GitHub säger att det blev för många förfrågningar. Försök igen om några minuter.'), false);
+  return new LiveError(tr(`GitHub answered ${status}, so the update didn’t start.`, `GitHub svarade ${status}, så uppdateringen startade inte.`), false);
 }
 
 const headers = (token: string) => ({
@@ -117,7 +148,7 @@ export async function requestUpdate(repo: Repo, token: string): Promise<void> {
       body: JSON.stringify({ ref: repo.ref }),
     });
   } catch {
-    throw new LiveError('Couldn’t reach GitHub. Check your internet connection and try again.', false);
+    throw new LiveError(tr('Couldn’t reach GitHub. Check your internet connection and try again.', 'Kunde inte nå GitHub. Kontrollera internetanslutningen och försök igen.'), false);
   }
   if (!res.ok) throw dispatchProblem(res.status, repoLabel(repo));
   try {

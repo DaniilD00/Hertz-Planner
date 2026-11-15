@@ -5,14 +5,18 @@ import {
   NOMINATIM_URL,
   PHOTON_URL,
   ROUTER_URLS,
+  TOWNISH,
+  TRANSIT_URL,
   haversineKm,
   nominatimSearchUrl,
   osrmRouteUrl,
   parseNominatim,
   parseOsrm,
   parsePhoton,
+  parseTransit,
   photonSearchUrl,
   planEntry,
+  transitUrl,
 } from './geo-core.mjs';
 import { fetchJson, jsonStore, sleep, trimStore } from './util.mjs';
 
@@ -23,8 +27,6 @@ const PHOTON = (process.env.PHOTON_URL || PHOTON_URL).replace(/\/$/, '');
 const NOMINATIM = (process.env.NOMINATIM_URL || NOMINATIM_URL).replace(/\/$/, '');
 // Fastest-route servers (same OSRM API). The first that answers wins; the rest are fallbacks.
 const ROUTERS = (process.env.OSRM_URL ? process.env.OSRM_URL.split(',') : ROUTER_URLS).map((s) => s.trim().replace(/\/$/, '')).filter(Boolean);
-// Search hits that are a whole place rather than a street or building
-const TOWNISH = /^(city|town|village|hamlet|suburb|quarter|neighbourhood|borough|municipality|county|state|region|administrative|locality|isolated_dwelling|island|postcode|district)$/;
 
 export function createGeo({ cacheDir = 'cache', log = console } = {}) {
   const places = jsonStore(path.join(cacheDir, 'places.json'), log); // what people type in From / To
@@ -147,7 +149,21 @@ export function createGeo({ cacheDir = 'cache', log = console } = {}) {
     return entry;
   }
 
-  return { geocode, locateAddress, osrmRoute, planRoute };
+  // Train and bus journeys, remembered for a quarter of an hour (timetables don't change faster than that matters)
+  const TRANSIT = (process.env.TRANSIT_URL || TRANSIT_URL).replace(/\/$/, '');
+  const transitCache = new Map();
+  async function transit(from, to, time) {
+    const when = new Date(time);
+    const key = `${from.lat.toFixed(3)},${from.lon.toFixed(3)}>${to.lat.toFixed(3)},${to.lon.toFixed(3)}@${Math.floor(when.getTime() / 900e3)}`;
+    const hit = transitCache.get(key);
+    if (hit && Date.now() - hit.at < 900e3) return hit.options;
+    const options = parseTransit(await fetchJson(transitUrl(from, to, when, TRANSIT), { timeoutMs: 25000, label: 'the journey planner' }));
+    transitCache.set(key, { options, at: Date.now() });
+    if (transitCache.size > 300) transitCache.delete(transitCache.keys().next().value);
+    return options;
+  }
+
+  return { geocode, locateAddress, osrmRoute, planRoute, transit };
 }
 
 export function parsePoint(v) {

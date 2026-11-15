@@ -9,22 +9,23 @@
 //                                   then kept forever in cache/geometry.json.
 //   GET /api/geocode?q=             Place search for the From / To boxes (Photon, Nominatim fallback), cached.
 //   GET /api/route?from=&to=        Fastest road route between two points (lon,lat), for trip planning; cached.
+//   GET /api/transit?from=&to=&time= Train and bus journeys between two points (lon,lat) leaving at `time` or later.
 //
 // The provider sites don't let other websites read their data from the browser (no CORS), so this server does it.
 
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { createGeo, encodePolyline, geoKey, parsePoint, simplify } from './geo.mjs';
+import { createGeo, encodePolyline, geoKey, parsePoint } from './geo.mjs';
+import { shapeEntry } from './geo-core.mjs';
 import { PROVIDERS } from './providers/index.mjs';
-import { jsonStore, sleep } from './util.mjs';
+import { fetchJson, jsonStore, sleep } from './util.mjs';
 
 const PROVIDER_TTL_MS = 150 * 1000; // a little under the page's 3-minute refresh, so each refresh gets new trips
-const FRESH_MIN_MS = 10 * 1000; // refresh button or new search: ask a site again unless it answered this recently
+const FRESH_MIN_MS = Number(process.env.FRESH_MIN_MS) || 10 * 1000; // refresh button or new search: ask a site again unless it answered this recently
 const PROVIDER_RETRY_MS = 60 * 1000; // after a failure, wait this long before asking that site again
 const ROUTES_WAIT_MS = Number(process.env.ROUTES_WAIT_MS) || 8000; // answer with what's ready after this long at most
 const ROUTES_GRACE_MS = 2000; // …or this long after the first site answered (the page asks again for the rest)
 const LOOKUP_GAP_MS = Number(process.env.OSRM_GAP_MS) || 1100; // public routing servers allow ~1 request per second
-const SIMPLIFY_TOLERANCE = 0.0001; // degrees (~10 m): follows the road at street zoom, ~4x smaller than raw
 const SHAPE_VERSION = 3; // bump to re-fetch every cached shape in the background (3: adds the main roads, "via")
 
 /**
@@ -34,7 +35,7 @@ const SHAPE_VERSION = 3; // bump to re-fetch every cached shape in the backgroun
 
 export function createApi({ cacheDir = 'cache', log = console } = {}) {
   const geo = createGeo({ cacheDir, log });
-  const ctx = { locateAddress: geo.locateAddress, log };
+  const ctx = { fetchJson, locateAddress: geo.locateAddress, log };
 
   // ---------- providers ----------
 
@@ -188,12 +189,8 @@ export function createApi({ cacheDir = 'cache', log = console } = {}) {
         const before = geometry[job.key];
         try {
           const route = await geo.osrmRoute(job.from, job.to, { steps: true });
-          // Join the road line to the station dots (the router snaps the ends to the nearest road).
           geometry[job.key] = {
-            p: encodePolyline(simplify([job.from, ...route.coordinates, job.to], SIMPLIFY_TOLERANCE)),
-            km: route.km,
-            min: route.min,
-            ...(route.via ? { via: route.via } : {}),
+            ...shapeEntry(job.from, job.to, route),
             v: SHAPE_VERSION,
             at: Date.now(),
             src: route.src,
@@ -304,6 +301,19 @@ export function createApi({ cacheDir = 'cache', log = console } = {}) {
           send(req, res, 200, await geo.planRoute(from, to));
         } catch (err) {
           send(req, res, 502, { error: `Couldn't find a road route (${err.message}).` });
+        }
+      } else if (pathname === '/api/transit') {
+        const from = parsePoint(url.searchParams.get('from'));
+        const to = parsePoint(url.searchParams.get('to'));
+        const time = Date.parse(url.searchParams.get('time') || '') || Date.now();
+        if (!from || !to) {
+          send(req, res, 400, { error: 'from and to must be "lon,lat"' });
+          return true;
+        }
+        try {
+          send(req, res, 200, { options: await geo.transit({ lon: from[0], lat: from[1] }, { lon: to[0], lat: to[1] }, time) });
+        } catch (err) {
+          send(req, res, 502, { error: `Train and bus times aren't available right now (${err.message}).` });
         }
       } else {
         send(req, res, 404, { error: 'Unknown API path' });
