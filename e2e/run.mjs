@@ -3,7 +3,7 @@
 // GitHub, or the saved lookups in cache/.
 //
 //   npm run e2e                 everything
-//   npm run e2e -- local phone  only the named groups: local, phone, swedish, website, proxy
+//   npm run e2e -- local phone  only the named groups: local, phone, swedish, theme, website, proxy
 //
 // Needs Microsoft Edge or Google Chrome installed (or run `npx playwright install chromium` once).
 // Screenshots of the last state of each group are saved in e2e/.tmp/shots.
@@ -128,7 +128,12 @@ async function launch() {
   throw new Error(`No browser to drive. Install Microsoft Edge or Google Chrome, or run "npx playwright install chromium". (${last?.message?.split('\n')[0]})`);
 }
 
-const PLAIN_MAP = { version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#11151b' } }] };
+const plainMap = (color) => ({ version: 8, sources: {}, layers: [{ id: 'background', type: 'background', paint: { 'background-color': color } }] });
+const PLAIN_MAP = plainMap('#11151b');
+// like the real light basemap, which has a name layer *under* its roads (the dark one has all its names on top)
+const PLAIN_LIGHT_MAP = plainMap('#fafaf8');
+PLAIN_LIGHT_MAP.sources.streets = { type: 'geojson', data: { type: 'FeatureCollection', features: [] } };
+PLAIN_LIGHT_MAP.layers.push({ id: 'waterway_label', type: 'symbol', source: 'streets' }, { id: 'road', type: 'line', source: 'streets' }, { id: 'place_town', type: 'symbol', source: 'streets' });
 
 /**
  * A browser window whose view of the outside world is the stand-ins: a plain background instead of the map tiles,
@@ -137,7 +142,9 @@ const PLAIN_MAP = { version: 8, sources: {}, layers: [{ id: 'background', type: 
  */
 async function open(browser, options = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: 'en-GB', ...options });
-  await ctx.route('https://basemaps.cartocdn.com/**', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(PLAIN_MAP) }));
+  await ctx.route('https://basemaps.cartocdn.com/**', (route) =>
+    route.fulfill({ contentType: 'application/json', body: JSON.stringify(route.request().url().includes('positron') ? PLAIN_LIGHT_MAP : PLAIN_MAP) }),
+  );
   await ctx.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) => route.abort());
   await ctx.route(/^https:\/\/(photon\.komoot\.io|nominatim\.openstreetmap\.org|router\.project-osrm\.org|routing\.openstreetmap\.de|api\.transitous\.org|www\.driveback\.se)\//, (route) => {
     const u = new URL(route.request().url());
@@ -219,6 +226,37 @@ async function localChecks(browser) {
   check('details: says whether the station is open', (await page.locator('.open-state').count()) === 2, await text(page.locator('.open-state').first()));
   check('details: pick-up and drop-off are tagged on the map', (await page.locator('.pin').count()) === 2);
   check('details: the address carries the trip', /#trip=hertz/.test(page.url()), page.url());
+  // Göteborg → Malmö ends within 12 hours, so it pulses. That must only repaint the map: rebuilding every route for
+  // each step of the pulse (8 to 11 times a second) wears down a phone's battery.
+  await page.waitForFunction(() => !window.__tripMap.map.isMoving(), null, { timeout: 20000 });
+  const pulse = await page.evaluate(async () => {
+    const { map } = window.__tripMap;
+    let rebuilt = 0;
+    map.on('sourcedata', (e) => e.sourceId === 'corridors' && e.tile && rebuilt++);
+    const out = { quiet: false, windows: [], alpha: undefined };
+    // one quiet stretch is enough: roads or trips that have just arrived may rebuild the lines once
+    for (let i = 0; i < 4 && !out.quiet; i++) {
+      rebuilt = 0;
+      const levels = new Set();
+      for (let n = 0; n < 15; n++) {
+        await new Promise((r) => setTimeout(r, 100));
+        levels.add(JSON.stringify(map.getPaintProperty('cor-pulse', 'line-opacity')));
+      }
+      out.windows.push(`${rebuilt} tiles rebuilt in ${levels.size} steps`);
+      out.quiet = rebuilt === 0 && levels.size >= 4;
+    }
+    // and it stays faint next to the trip that is open: look at the pulsing route itself, then go back
+    const back = { center: map.getCenter(), zoom: map.getZoom() };
+    map.jumpTo({ center: [12.4, 56.6], zoom: 7 });
+    for (let n = 0; n < 50 && out.alpha === undefined; n++) {
+      await new Promise((r) => setTimeout(r, 100));
+      out.alpha = map.queryRenderedFeatures({ layers: ['cor-pulse'] })[0]?.layer.paint['line-color'].a;
+    }
+    map.jumpTo(back);
+    return out;
+  });
+  check('details: the "ends soon" pulse doesn’t rebuild the routes', pulse.quiet, pulse.windows.join(', '));
+  check('details: the pulse of the other trips is dimmed', Math.abs(pulse.alpha - 0.15) < 0.01, `${pulse.alpha}`);
   await page.locator('.btn-action', { hasText: 'Share' }).click();
   await page.waitForTimeout(300);
   check('details: Share copies a link to the trip', (await page.evaluate(() => navigator.clipboard.readText())) === page.url());
@@ -343,6 +381,175 @@ async function swedishChecks(browser) {
   await ctx.close();
 }
 
+/** Dark is what the map opens in; the button in the heading switches to light and back without reloading the page. */
+async function themeChecks(browser) {
+  group = 'theme';
+  console.log('\nDark and light');
+  const app = `http://localhost:${PORT.app}/`;
+  // a computer set to light mode: the map still opens dark until you press the button
+  const { ctx, page } = await open(browser, { colorScheme: 'light' });
+  // which theme the page has the moment there is anything to draw
+  await ctx.addInitScript(() => {
+    new MutationObserver((_, watch) => {
+      if (!document.body) return;
+      window.__firstTheme = document.documentElement.dataset.theme ?? 'dark';
+      watch.disconnect();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  const basemaps = [];
+  page.on('request', (r) => r.url().includes('basemaps.cartocdn.com') && basemaps.push(/positron/.test(r.url()) ? 'light' : 'dark'));
+  await ready(page, app);
+  const button = page.locator('.theme-switch');
+  const background = () => page.evaluate(() => getComputedStyle(document.getElementById('sidebar')).backgroundColor);
+  /** What is still missing before the page and the map are both in `want`, with the trips drawn on the map. */
+  const missing = async ([want, color]) => {
+    const { map } = window.__tripMap;
+    const drawn = (layer) => !!map.getLayer(layer) && map.queryRenderedFeatures({ layers: [layer] }).length > 0;
+    // Routes are looked for in the picture itself, in the colours the list gives them. (Asking MapLibre which ones
+    // are drawn isn't reliable while a trip is open: the "ends soon" pulse keeps their tiles reloading.)
+    const painted = () =>
+      new Promise((done) => {
+        setTimeout(() => done(false), 3000); // nothing is drawn while a basemap is on its way
+        const colours = [...document.querySelectorAll('.route-row.status-now')].map((row) => getComputedStyle(row).getPropertyValue('--line').trim()).map((c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)));
+        map.once('render', () => {
+          const { width, height } = map.getCanvas();
+          const picture = new OffscreenCanvas(width, height).getContext('2d');
+          picture.drawImage(map.getCanvas(), 0, 0);
+          const px = picture.getImageData(0, 0, width, height).data;
+          let found = 0;
+          for (let i = 0; i < px.length; i += 4) if (colours.some(([r, g, b]) => Math.abs(px[i] - r) + Math.abs(px[i + 1] - g) + Math.abs(px[i + 2] - b) < 45)) found++;
+          done(found > 60);
+        });
+        map.triggerRepaint();
+      });
+    return Object.entries({
+      page: (document.documentElement.dataset.theme ?? 'dark') === want,
+      layers: !!map.getLayer('cor-now') && !!map.getLayer('st-dot'),
+      basemap: !!map.getLayer('background') && map.getPaintProperty('background', 'background-color') === color,
+      routes: !!map.getLayer('cor-now') && (await painted()),
+      stations: drawn('st-dot') && map.getPaintProperty('st-dot', 'circle-opacity') === 1,
+    })
+      .filter(([, ok]) => !ok)
+      .map(([name]) => name)
+      .join(' ');
+  };
+  let unmet = '';
+  const settled = async (want) => {
+    const args = [want, want === 'light' ? '#fafaf8' : '#11151b'];
+    // (not waitForFunction: it takes the promise itself for a yes)
+    for (const end = Date.now() + 20000; ; await sleep(250)) {
+      unmet = await page.evaluate(missing, args);
+      if (!unmet) return true;
+      if (Date.now() > end) break;
+    }
+    unmet = `missing: ${unmet}`;
+    return false;
+  };
+
+  check('opens dark, also on a computer set to light mode', (await background()) === 'rgb(15, 19, 24)' && basemaps.join() === 'dark', `${await background()} ${basemaps}`);
+  check('the button offers light mode', (await button.getAttribute('aria-label')) === 'Switch to light mode', await button.getAttribute('aria-label'));
+
+  // with a trip open, so there is something to lose
+  await page.locator('.route-row', { hasText: 'Stockholm → Jönköping' }).click();
+  await page.waitForSelector('.strip-line');
+  await page.waitForTimeout(300);
+  await page.waitForFunction(() => !window.__tripMap.map.isMoving(), null, { timeout: 20000 }); // it glides to the trip
+  const line = () => page.locator('.strip-line').evaluate((el) => getComputedStyle(el).backgroundColor);
+  const darkLine = await line();
+  const place = () => page.evaluate(() => { const { map } = window.__tripMap; return [map.getZoom().toFixed(2), map.getCenter().lng.toFixed(2), map.getCenter().lat.toFixed(2)].join(); });
+  const before = await place();
+  await page.evaluate(() => (window.__sameVisit = true));
+  await button.click();
+  check('light: the page and the map switch, and the trips are drawn again', (await settled('light')) && basemaps.at(-1) === 'light', `${unmet} ${basemaps}`);
+  check('light: the trips lie over the basemap’s roads and under its names', await page.evaluate(() => {
+    const order = window.__tripMap.map.getLayersOrder();
+    return ['plan-area-fill', 'cor-later', 'cor-now', 'cor-arrows'].every((id) => order.indexOf(id) > order.indexOf('road') && order.indexOf(id) < order.indexOf('place_town'));
+  }), await page.evaluate(() => window.__tripMap.map.getLayersOrder().slice(0, 8).join(' ')));
+  check('light: the background is light and the text dark', await page.evaluate(() => {
+    const sum = (c) => c.match(/\d+/g).slice(0, 3).reduce((a, v) => a + Number(v), 0);
+    const s = getComputedStyle(document.body);
+    return sum(s.backgroundColor) > 700 && sum(s.color) < 150;
+  }));
+  check('light: the browser’s own controls and toolbar follow', await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme === 'light' && document.querySelector('meta[name="theme-color"]').content !== '#0f1318'));
+  check('light: the trip stays open, selected and in place, without a reload', (await page.evaluate(() => window.__sameVisit === true)) && /Stockholm → Jönköping/.test(await text(page.locator('.panel-title'))) && (await page.locator('.pin').count()) === 2 && (await place()) === before, `${before} -> ${await place()}`);
+  check('light: the open trip’s line takes its light colour', (await line()) !== darkLine, await line());
+  check('the button now offers dark mode', (await button.getAttribute('aria-label')) === 'Switch to dark mode', await button.getAttribute('aria-label'));
+  await page.waitForTimeout(500);
+  await shot(page, 'light-details');
+
+  await page.reload({ waitUntil: 'load' });
+  check('light is remembered, and there from the first paint', (await page.evaluate(() => window.__firstTheme)) === 'light' && (await settled('light')), `${await page.evaluate(() => window.__firstTheme)} ${unmet}`);
+
+  // a trip plan is part of what the map has to draw again
+  await page.keyboard.press('Escape');
+  await page.fill('#hp-from', 'Stockholm');
+  await page.waitForTimeout(700);
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(1500);
+  await page.locator('.theme-switch').click();
+  const planDrawn = await page
+    .waitForFunction(() => {
+      const { map } = window.__tripMap;
+      return map.getLayer('plan-points-ring') && map.queryRenderedFeatures({ layers: ['plan-points-ring'] }).length === 1 && map.queryRenderedFeatures({ layers: ['plan-area-fill'] }).length > 0 && map.getPaintProperty('plan-area-fill', 'fill-opacity') > 0;
+    }, null, { timeout: 15000 })
+    .then(() => true, () => false);
+  check('dark again: the trip plan is drawn on the new map', planDrawn && (await settled('dark')) && (await background()) === 'rgb(15, 19, 24)', await background());
+
+  // twice in quick succession: the last press wins
+  await page.locator('.theme-switch').click();
+  await page.locator('.theme-switch').click();
+  await page.waitForTimeout(800);
+  check('two quick presses end up dark, with the trips on the map', await settled('dark'), unmet);
+
+  // a slow basemap: the map you had stays until the new one is here, and new trips aren't missed in the meantime
+  await page.locator('.plan-note .link').click(); // no trip plan: every trip is on the map again
+  await page.locator('.fit-all').click();
+  await page.waitForTimeout(400);
+  await page.waitForFunction(() => !window.__tripMap.map.isMoving(), null, { timeout: 20000 });
+  let letGo = () => {};
+  const held = new Promise((resolve) => (letGo = resolve));
+  await ctx.route(/positron/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  const [x, y] = await page.evaluate(() => {
+    const t = window.__tripMap;
+    const c = [...t.corridors.values()].find((r) => r.from.place === 'Göteborg' && r.to.place === 'Malmö');
+    const box = t.map.getContainer().getBoundingClientRect();
+    const p = t.map.project([(c.from.lon + c.to.lon) / 2, (c.from.lat + c.to.lat) / 2]);
+    return [box.left + p.x, box.top + p.y];
+  });
+  await page.mouse.click(x, y); // two routes run here, so the map asks which one
+  await page.waitForSelector('.chooser-popup', { timeout: 5000 }).catch(() => {});
+  const asked = await page.locator('.chooser-popup').count();
+  await page.locator('.theme-switch').click();
+  await page.waitForTimeout(500);
+  check('slow basemap: the trips stay on the map while it loads', await page.evaluate(() => !!window.__tripMap.map.getLayer('cor-now') && document.documentElement.dataset.theme === 'light'));
+  await page.locator('.pchip', { hasText: 'DriveBack' }).click();
+  await page.waitForTimeout(200);
+  check('slow basemap: a list of routes that no longer fits is closed', asked === 1 && (await page.locator('.chooser-popup').count()) === 0, `${asked} open before`);
+  letGo();
+  check('slow basemap: then the map switches, with the latest filter', (await settled('light')) && (await page.evaluate(() => !JSON.stringify(window.__tripMap.map.getSource('corridors').serialize().data).includes('driveback'))), unmet);
+  await page.locator('.pchip', { hasText: 'DriveBack' }).click();
+  await page.locator('.theme-switch').click();
+  await settled('dark');
+
+  // the light basemap can't be reached: a plain light background, and the trips are still there
+  await ctx.route(/positron/, (route) => route.abort());
+  await page.locator('.theme-switch').click();
+  const plain = await page
+    .waitForFunction(() => {
+      const { map } = window.__tripMap;
+      const ground = map.getLayer('background') && map.getPaintProperty('background', 'background-color');
+      return ground && ground !== '#11151b' && map.getLayer('cor-now') && map.queryRenderedFeatures({ layers: ['cor-now'] }).length > 0;
+    }, null, { timeout: 15000 })
+    .then(() => true, () => false);
+  check('no light basemap: the trips are drawn on a plain light background, and the page says so', plain && /background map couldn’t load/.test(await text(page.locator('#banner'))), await text(page.locator('#banner')));
+  await page.locator('.theme-switch').click();
+  check('back to a basemap that loads: the warning goes away', (await settled('dark')) && (await page.locator('#banner').isHidden()), await text(page.locator('#banner')));
+  await ctx.close();
+}
+
 /** Rewrite the published trips as if GitHub had fetched them `agoMs` ago, optionally without the first `drop` trips. */
 function publish(dir, original, agoMs, drop = 0) {
   const feed = JSON.parse(original);
@@ -450,7 +657,7 @@ async function main() {
   servers.push({ close: fixtures.close });
   const browser = await launch();
   try {
-    if (runs('local') || runs('phone') || runs('swedish')) {
+    if (['local', 'phone', 'swedish', 'theme'].some(runs)) {
       console.log('Building the local version…');
       await vite([]);
       const server = spawn(process.execPath, ['server.mjs'], { cwd: ROOT, env: { ...process.env, ...SERVER_ENV, PORT: String(PORT.app), CACHE_DIR: path.join(TMP, 'cache') }, stdio: 'ignore' });
@@ -459,6 +666,7 @@ async function main() {
       if (runs('local')) await localChecks(browser);
       if (runs('phone')) await phoneChecks(browser);
       if (runs('swedish')) await swedishChecks(browser);
+      if (runs('theme')) await themeChecks(browser);
     }
     for (const [name, dir, port, env, checks] of [
       ['website', 'site', PORT.site, {}, websiteChecks],

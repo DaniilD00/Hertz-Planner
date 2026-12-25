@@ -1,6 +1,6 @@
 // Small line icons, drawn in the text colour. The markup below is fixed text, never anything from the trip sites.
 
-import { PROVIDERS, PROVIDER_ORDER } from './providers';
+import { PROVIDER_ORDER } from './providers';
 
 const STROKE = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
 
@@ -20,6 +20,9 @@ const PATHS = {
   // four corners: show everything
   fit: `<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4" ${STROKE}/>`,
   check: `<path d="m5 12.5 4.5 4.5L19 7.5" ${STROKE}/>`,
+  // light and dark mode
+  sun: `<circle cx="12" cy="12" r="4.2" ${STROKE}/><path d="M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6" ${STROKE}/>`,
+  moon: `<path d="M20 14.2A8.3 8.3 0 1 1 9.8 4a6.6 6.6 0 0 0 10.2 10.2z" ${STROKE}/>`,
 } as const;
 
 export type IconName = keyof typeof PATHS;
@@ -39,11 +42,11 @@ export function logo(cls = 'logo'): SVGSVGElement {
   svg.setAttribute('viewBox', '0 0 32 32');
   svg.setAttribute('class', cls);
   svg.setAttribute('aria-hidden', 'true');
-  const [a, b, c] = PROVIDER_ORDER.map((id) => PROVIDERS[id].colors.now);
+  const [a, b, c] = PROVIDER_ORDER.map((site) => `style="stop-color:var(--${site})"`); // as in siteCss, so they follow the theme
   const id = `logo-road-${cls.replace(/\W+/g, '-')}`; // one gradient per copy of the logo on the page
   svg.innerHTML =
-    `<defs><linearGradient id="${id}" x1="6" y1="24" x2="26" y2="8" gradientUnits="userSpaceOnUse"><stop offset="0.1" stop-color="${a}"/><stop offset="0.5" stop-color="${b}"/><stop offset="0.9" stop-color="${c}"/></linearGradient></defs>` +
+    `<defs><linearGradient id="${id}" x1="6" y1="24" x2="26" y2="8" gradientUnits="userSpaceOnUse"><stop offset="0.1" ${a}/><stop offset="0.5" ${b}/><stop offset="0.9" ${c}/></linearGradient></defs>` +
     `<path class="logo-road" pathLength="1" d="M6 24 C 12 22, 14 10, 26 8" fill="none" stroke="url(#${id})" stroke-width="3.2" stroke-linecap="round"/>` +
-    '<circle class="logo-end logo-start" cx="6" cy="24" r="3" fill="#ece8df"/><circle class="logo-end logo-finish" cx="26" cy="8" r="3" fill="#ece8df"/>';
+    '<circle class="logo-end logo-start" cx="6" cy="24" r="3"/><circle class="logo-end logo-finish" cx="26" cy="8" r="3"/>';
   return svg;
 }

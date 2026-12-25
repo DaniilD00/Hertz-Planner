@@ -18,7 +18,8 @@ import { Sidebar } from './list';
 import { TripMap } from './map';
 import { normalize } from './normalize';
 import { renderCorridorPanel, renderStationPanel } from './panel';
-import { assignShades } from './shades';
+import { assignShades, siteCss } from './shades';
+import { setTheme, theme } from './theme';
 import type { Corridor, Model, ProviderId, ProviderStatus, RoutesResponse, Station } from './types';
 
 // How often the page looks for trips by itself. The local server asks the sites every 2.5 minutes; the website can
@@ -54,18 +55,8 @@ sidebarEl.setAttribute('aria-label', tr('Trips', 'Resor'));
 panelEl.setAttribute('aria-label', tr('Trip details', 'Resedetaljer'));
 $('map').setAttribute('aria-label', tr('Map of free car trips', 'Karta över gratis bilresor'));
 
-// Each site's colours as CSS variables (--p, --p-soon, --p-later, --p-ink) on anything marked data-provider,
-// generated from the same table the map uses so the two can't drift apart.
-document.head.append(
-  h(
-    'style',
-    null,
-    PROVIDER_ORDER.map((id) => {
-      const c = PROVIDERS[id].colors;
-      return `[data-provider="${id}"]{--p:${c.now};--p-soon:${c.soon};--p-later:${c.later};--p-ink:${c.ink}}`;
-    }).join('\n'),
-  ),
-);
+// Each site's colours as CSS variables, for both themes
+document.head.append(h('style', null, siteCss()));
 
 const state = {
   feed: null as RoutesResponse | null,
@@ -102,8 +93,8 @@ const tripMap = new TripMap($('map'), $('tooltip'), {
   onBasemapFailed: () => setBanner(
       'basemap',
       tr(
-        'The dark background map couldn’t load, so only the trips are drawn. Check your internet connection and reload the page.',
-        'Den mörka bakgrundskartan gick inte att ladda, så bara resorna ritas ut. Kontrollera internetanslutningen och ladda om sidan.',
+        'The background map couldn’t load, so only the trips are drawn. Check your internet connection and reload the page.',
+        'Bakgrundskartan gick inte att ladda, så bara resorna ritas ut. Kontrollera internetanslutningen och ladda om sidan.',
       ),
     ),
   onResetView: () => resetView(),
@@ -134,6 +125,11 @@ const sidebar = new Sidebar(sidebarEl, {
     if (planMode(state.filters.fromPlace, state.filters.toPlace)) refreshNow('search');
   },
   onToggleAlerts: () => void toggleAlerts(),
+  onToggleTheme: () => {
+    setTheme(theme() === 'dark' ? 'light' : 'dark'); // the page follows by itself
+    setBanner('basemap', null); // the other basemap gets its own chance to load
+    tripMap.setTheme();
+  },
   onOpenLive: () => openConnect(),
   onSheet: (open) => {
     if (open) noteOverlay(state.selected);
@@ -1175,11 +1171,11 @@ function renderBanner() {
 
 // ---------- map key ----------
 
-/** White dot inside a ring split between the sites' colours. */
+/** The pick-up dot inside a ring split between the sites' colours. */
 function ringOfColours() {
   const step = 360 / PROVIDER_ORDER.length;
-  const ring = PROVIDER_ORDER.map((id, i) => `${PROVIDERS[id].colors.now} ${i * step}deg ${(i + 1) * step}deg`).join(', ');
-  return `radial-gradient(circle, #ece8df 0 4px, #0f1318 4.5px 5px, transparent 5.5px), conic-gradient(${ring})`;
+  const ring = PROVIDER_ORDER.map((id, i) => `var(--${id}) ${i * step}deg ${(i + 1) * step}deg`).join(', ');
+  return `radial-gradient(circle, var(--ink) 0 4px, var(--night) 4.5px 5px, transparent 5.5px), conic-gradient(${ring})`;
 }
 
 /** Closed until you open it (it covers a good part of the map); after that, however you left it. */
@@ -1206,7 +1202,7 @@ function renderLegend(el: HTMLElement) {
           'li',
           { 'data-provider': id },
           // the site's shades side by side: overlapping routes are drawn in different ones
-          h('span', { class: 'lg-line lg-site', 'aria-hidden': 'true', style: { background: `linear-gradient(90deg, ${PROVIDERS[id].shades.join(', ')})` } }),
+          h('span', { class: 'lg-line lg-site', 'aria-hidden': 'true' }),
           PROVIDERS[id].name,
         ),
       ),

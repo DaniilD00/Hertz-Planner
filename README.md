@@ -2,7 +2,9 @@
 
 *In English and Swedish: the map follows your browser's language, and the **SV / EN** button in the top corner switches.*
 
-A dark, interactive map of free one-way car trips ("relocation" trips) in Sweden and Norway, from three sites at once:
+*Dark and light: the map opens dark, and the **sun / moon** button next to it switches. Your choice is remembered in that browser.*
+
+An interactive map of free one-way car trips ("relocation" trips) in Sweden and Norway, from three sites at once:
 
 | Site | Colour on the map | What you get |
 |---|---|---|
@@ -14,9 +16,9 @@ A dark, interactive map of free one-way car trips ("relocation" trips) in Sweden
 
 - **Colour** shows which site a trip is from. **Line style** shows when you can take it: solid and glowing = available now, dashed = opens within a day, dotted = opens later. Trips whose pickup window ends within 12 hours **pulse**.
 - Thicker lines mean more cars on that route. Lines follow the fastest road once it has been looked up.
-- **Direction:** small dark arrowheads along every line point the way the car goes. The trip you select has a soft light running along it from pick-up to drop-off, and with a trip plan it runs your whole journey.
+- **Direction:** small arrowheads along every line (dark, or white in light mode) point the way the car goes. The trip you select has a soft light running along it from pick-up to drop-off, and with a trip plan it runs your whole journey.
 - **Shades:** routes that overlap on the map get slightly different shades of their site's colour (for Hertz: amber, soft orange, golden and deep amber), so trips running side by side can be told apart while the map still reads as one colour. A route that overlaps nothing keeps the site's main colour, and the stripe in the list matches the line.
-- Pick-up points are white dots ringed in the site's colour. Hertz gives exact coordinates; for DriveBack and Drive4Free the street address is looked up on the map, and the details panel says when a position is only approximate (for example when just the town is known).
+- Pick-up points are white dots (dark ones in light mode) ringed in the site's colour. Hertz gives exact coordinates; for DriveBack and Drive4Free the street address is looked up on the map, and the details panel says when a position is only approximate (for example when just the town is known).
 - Click a road for every car on it: model, electric/hybrid/fuel, automatic or manual, van or estate, warnings like summer tyres, a timeline of the pickup window, and the site's terms. Click a station to see only the trips to and from it.
 - The **Book** button opens the trip on the site it came from. DriveBack links go straight to that trip. Booking always happens on the site, with your own account. The map never books anything.
 - The button under the zoom buttons zooms back out to all the trips in the list.
@@ -163,6 +165,7 @@ drive4free.io      ─┘     one common format, cached;
 | `src/chain.ts` | Two cars in a row: which trips connect, and how to time the change |
 | `src/transit.ts` | Real train and bus times for a trip plan |
 | `src/i18n.ts` | English and Swedish wording, side by side where it is used |
+| `src/theme.ts` | Dark and light mode. The page's colours are in `src/styles.css`, the map's in `src/map.ts` and the sites' in `src/providers.ts` |
 | `e2e/` | Browser checks against stand-in sites (`npm run e2e`) |
 
 ## Develop

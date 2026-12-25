@@ -11,32 +11,78 @@ import type { Feature } from 'geojson';
 import { stationLabel } from './normalize';
 import { circlePolygon, isMyLocation, type Place, type PlanMode } from './plan';
 import { PROVIDERS, PROVIDER_ORDER } from './providers';
-import { setLineVars, shadeColors } from './shades';
+import { mix, setLineVars, shadeColors } from './shades';
+import { theme, type Theme } from './theme';
 import type { Corridor, Station } from './types';
 
-const STYLE_URL = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
-const FALLBACK_STYLE: StyleSpecification = {
+interface Look {
+  basemap: string;
+  ground: string; // plain background when the basemap can't be fetched
+  ink: string; // names, your road, filled dots
+  night: string; // the inside of hollow dots
+  muted: string; // names of places without a car to pick up
+  halo: string; // behind names, so they read over lines and roads
+  arrow: string; // direction arrows, outlined in the line's colour
+  outline: string | ExpressionSpecification; // round the route you point at or have selected
+  outlineOpacity: { hover: number; selected: number };
+  lines: Record<string, number>; // how strong the routes' layers are
+  places: number; // how strong the basemap's own place names are (the pick-up points' names lead)
+  inkRgb: string; // `ink` for gradients that fade out
+  lightRgb: string; // the light that runs along the selected trip
+}
+
+/** The map's own colours in each theme. The sites' colours are in providers.ts. */
+const LOOKS: Record<Theme, Look> = {
+  dark: {
+    basemap: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+    ground: '#11151b',
+    ink: '#ece8df',
+    night: '#0f1318',
+    muted: '#9aa1ab',
+    halo: '12, 14, 18',
+    arrow: '#0b0906',
+    outline: '#ece8df',
+    outlineOpacity: { hover: 0.35, selected: 0.5 },
+    lines: { 'cor-later': 0.5, 'cor-soon': 0.8, 'cor-now-glow': 0.2, 'cor-now': 0.95 },
+    places: 0.45,
+    inkRgb: '236, 232, 223',
+    lightRgb: '236, 232, 223',
+  },
+  light: {
+    basemap: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+    ground: '#eef0f1',
+    ink: '#171c23',
+    night: '#ffffff',
+    muted: '#5b6570',
+    halo: '255, 255, 255',
+    arrow: '#ffffff',
+    outline: ['get', 'cEdge'], // the route's own colour, deeper: white vanishes on a pale map and ink muddies the line
+    outlineOpacity: { hover: 0.6, selected: 0.85 },
+    lines: { 'cor-later': 0.75, 'cor-soon': 0.95, 'cor-now-glow': 0.2, 'cor-now': 1 },
+    places: 0.65,
+    inkRgb: '23, 28, 35',
+    lightRgb: '23, 28, 35',
+  },
+};
+const look = () => LOOKS[theme()];
+
+const plainStyle = (): StyleSpecification => ({
   version: 8,
   sources: {},
-  layers: [{ id: 'background', type: 'background', paint: { 'background-color': '#11151b' } }],
-};
-
-export const COLORS = {
-  tail: '#ff5d4f',
-  arrow: '#0b0906', // direction arrows: near-black, outlined in the line's colour
-  ink: '#ece8df',
-  night: '#0f1318',
-  notch: '#14100c',
-};
+  layers: [{ id: 'background', type: 'background', paint: { 'background-color': look().ground } }],
+});
 
 /** The site's main colour (used for station rings and glows). */
 const pColor = (shade: 'now' | 'soon' | 'later'): ExpressionSpecification =>
-  ['match', ['get', 'provider'], ...PROVIDER_ORDER.flatMap((p) => [p, PROVIDERS[p].colors[shade]]), PROVIDERS.hertz.colors[shade]] as unknown as ExpressionSpecification;
+  ['match', ['get', 'provider'], ...PROVIDER_ORDER.flatMap((p) => [p, PROVIDERS[p].colors[theme()][shade]]), PROVIDERS.hertz.colors[theme()][shade]] as unknown as ExpressionSpecification;
 
 /** Line colour for a route: its own shade of the site's colour (see shades.ts), lighter when dashed, deeper when dotted. */
 const lineColor = (shade: 'now' | 'soon' | 'later'): ExpressionSpecification =>
   ['coalesce', ['get', shade === 'now' ? 'cNow' : shade === 'soon' ? 'cSoon' : 'cLater'], pColor(shade)] as unknown as ExpressionSpecification;
-const lineColorByRank: ExpressionSpecification = ['match', ['get', 'rank'], 0, lineColor('now'), 1, lineColor('soon'), lineColor('later')];
+const lineColorByRank = (): ExpressionSpecification => ['match', ['get', 'rank'], 0, lineColor('now'), 1, lineColor('soon'), lineColor('later')];
+/** The same colour, but see-through. */
+const faded = (color: ExpressionSpecification, alpha: number) =>
+  ['let', 'c', ['to-rgba', ['to-color', color]], ['rgba', ['at', 0, ['var', 'c']], ['at', 1, ['var', 'c']], ['at', 2, ['var', 'c']], alpha]] as unknown as ExpressionSpecification;
 
 export interface MapHandlers {
   onSelectCorridor(id: string): void;
@@ -84,7 +130,6 @@ const stationRadius = (add = 0): ExpressionSpecification => [
   10,
   ['interpolate', ['linear'], ['get', 'out'], 0, 3.5 + add, 1, 5 + add, 12, 10 + add],
 ];
-const BASE_LAYERS: Record<string, number> = { 'cor-later': 0.5, 'cor-soon': 0.8, 'cor-now-glow': 0.2, 'cor-now': 0.95 };
 const ARROW_OPACITY: ExpressionSpecification = ['match', ['get', 'rank'], 0, 0.85, 1, 0.75, 0.55];
 const GLOW_OPACITY = 0.18; // the soft light around pick-up points with a car you can take now
 // The first trips fade in rather than pop: upcoming routes first, then the available ones, the pick-up points and
@@ -106,11 +151,10 @@ const INTRO_MS = 900;
 
 // ---------- line-gradient helpers (light running along a line; needs a source with lineMetrics) ----------
 
-const INK_RGB = '236, 232, 223';
 type Alpha = (t: number) => number;
 
 /** A gradient along the line from 0 (start) to 1 (end), sampled finely, plus exact stops at the given positions. */
-function gradient(alphaAt: Alpha, exact: number[] = []): ExpressionSpecification {
+function gradient(alphaAt: Alpha, exact: number[] = [], rgb = look().inkRgb): ExpressionSpecification {
   const at = new Set<number>();
   for (let i = 0; i <= 48; i++) at.add(i / 48);
   for (const t of exact) for (const d of [-0.004, 0, 0.004]) if (t + d > 0 && t + d < 1) at.add(Math.round((t + d) * 1e5) / 1e5);
@@ -119,11 +163,11 @@ function gradient(alphaAt: Alpha, exact: number[] = []): ExpressionSpecification
   for (const t of [...at].sort((a, b) => a - b)) {
     if (t - prev < 1e-4) continue;
     prev = t;
-    expr.push(t, `rgba(${INK_RGB}, ${Math.max(0, Math.min(1, alphaAt(t))).toFixed(3)})`);
+    expr.push(t, `rgba(${rgb}, ${Math.max(0, Math.min(1, alphaAt(t))).toFixed(3)})`);
   }
   return expr as unknown as ExpressionSpecification;
 }
-const solid = (alpha: number): ExpressionSpecification => ['interpolate', ['linear'], ['line-progress'], 0, `rgba(${INK_RGB}, ${alpha})`, 1, `rgba(${INK_RGB}, ${alpha})`];
+const solid = (alpha: number): ExpressionSpecification => ['interpolate', ['linear'], ['line-progress'], 0, `rgba(${look().inkRgb}, ${alpha})`, 1, `rgba(${look().inkRgb}, ${alpha})`];
 /** Bright head at `p` with a tail fading out behind it (towards the start). */
 const comet =
   (p: number, tail: number, peak: number): Alpha =>
@@ -160,8 +204,13 @@ export class TripMap {
   private selectedId: string | null = null;
   private chooser: maplibregl.Popup | null = null;
   private padding: Padding = { top: 48, bottom: 48, left: 48, right: 48 };
-  private loaded = false;
+  private loaded = false; // the trips' layers are on the map (not while a basemap is being fetched)
+  private started = false; // the first basemap has been drawn
   private fellBack = false;
+  private styleArrived = false;
+  private basemapTimer = 0;
+  private basemapRequest: AbortController | null = null; // the other theme's basemap, on its way
+  private data: { corridors: Corridor[]; stations: Station[]; shapes: Shapes } | null = null;
   private hasGlyphs = true;
   private raf = 0;
   private plan: MapPlan | null = null;
@@ -187,7 +236,7 @@ export class TripMap {
   ) {
     this.map = new maplibregl.Map({
       container,
-      style: STYLE_URL,
+      style: look().basemap,
       center: [15, 62],
       zoom: 4.2,
       minZoom: 2,
@@ -205,40 +254,95 @@ export class TripMap {
 
     this.readyPromise = new Promise((resolve) => {
       this.map.on('load', () => {
+        this.started = true;
         this.loaded = true;
         this.setup();
+        this.listen();
         resolve();
       });
     });
-    // If the dark basemap can't be fetched, fall back to a plain dark background so the trips still show. Only the
-    // basemap's style itself counts (a missing tile or font is no reason to drop the whole basemap), and only time
-    // with the page on screen counts: a tab opened in the background draws nothing until it's shown, and used to
-    // lose a perfectly good basemap after 12 seconds.
-    let styleArrived = false;
-    this.map.once('styledata', () => {
-      styleArrived = true;
+    // Every later basemap (see setTheme) starts out empty: put the trips and the trip plan back on it
+    this.map.on('style.load', () => {
+      if (!this.started || this.loaded || this.basemapRequest) return;
+      this.loaded = true;
+      this.setup(true);
+      if (this.data) this.setData(this.data.corridors, this.data.stations, this.data.shapes, true);
+      if (this.shown) this.showStations();
     });
-    const fallback = () => {
-      if (this.loaded || this.fellBack) return;
-      this.fellBack = true;
-      this.handlers.onBasemapFailed();
-      this.map.setStyle(FALLBACK_STYLE);
-    };
     this.map.on('error', (e) => {
       const err = (e as { error?: { message?: string; url?: string } }).error;
       const text = `${err?.url ?? ''} ${err?.message ?? ''}`;
-      if (!this.loaded && !styleArrived && (text.includes('style.json') || text.includes(STYLE_URL))) fallback();
+      if (!this.styleArrived && text.includes('style.json')) this.fallBack();
     });
+    this.awaitBasemap();
+  }
+
+  /**
+   * If the basemap can't be fetched, fall back to a plain background so the trips still show. Only the basemap's
+   * style itself counts (a missing tile or font is no reason to drop the whole basemap), and only time with the page
+   * on screen counts: a tab opened in the background draws nothing until it's shown, and used to lose a perfectly
+   * good basemap after 12 seconds.
+   */
+  private awaitBasemap() {
+    this.fellBack = false;
+    this.styleArrived = false;
+    if (!this.started) {
+      this.map.once('styledata', () => {
+        this.styleArrived = true;
+      });
+    }
     let waited = 0;
-    const timer = window.setInterval(() => {
-      if (this.loaded || this.fellBack) return window.clearInterval(timer);
+    window.clearInterval(this.basemapTimer);
+    this.basemapTimer = window.setInterval(() => {
+      if (this.loaded || this.fellBack) return window.clearInterval(this.basemapTimer);
       if (document.hidden) return;
       waited += 1000;
-      if (waited >= 12000 && !styleArrived) {
-        window.clearInterval(timer);
-        fallback();
-      }
+      if (waited >= 12000 && !this.styleArrived) this.fallBack();
     }, 1000);
+  }
+
+  private fallBack() {
+    if (this.loaded || this.fellBack) return;
+    this.fellBack = true;
+    this.basemapRequest?.abort();
+    this.basemapRequest = null;
+    this.handlers.onBasemapFailed();
+    this.map.setStyle(plainStyle(), { diff: false });
+  }
+
+  /**
+   * The page switched between dark and light: fetch the basemap that goes with it. Until it's here the map stays as it
+   * was, but nothing new is painted on it (that would mix the two themes); then the trips move over to the new one.
+   */
+  setTheme() {
+    this.loaded = false;
+    this.anims.clear(); // setup() and setData() start them again
+    this.setHoverIdx(null);
+    this.tooltip.hidden = true;
+    this.basemapRequest?.abort(); // pressed twice: the last one counts
+    this.basemapRequest = null;
+    if (!this.started) {
+      // nothing on the map yet to keep
+      this.map.setStyle(look().basemap, { diff: false });
+      this.awaitBasemap();
+      return;
+    }
+    const request = new AbortController();
+    this.basemapRequest = request;
+    this.awaitBasemap();
+    fetch(look().basemap, { signal: request.signal })
+      .then((res) => {
+        if (!res.ok) throw new Error(`The basemap answered ${res.status}`);
+        return res.json() as Promise<StyleSpecification>;
+      })
+      .then((style) => {
+        if (this.basemapRequest !== request) return;
+        this.basemapRequest = null;
+        this.map.setStyle(style, { diff: false });
+      })
+      .catch(() => {
+        if (this.basemapRequest === request) this.fallBack();
+      });
   }
 
   whenReady() {
@@ -249,16 +353,19 @@ export class TripMap {
     this.padding = p;
   }
 
-  private setup() {
+  /** Put the trips' and the trip plan's layers on the basemap that has just loaded. `again`: after a change of theme. */
+  private setup(again = false) {
     const map = this.map;
     const style = map.getStyle();
     this.hasGlyphs = !!style.glyphs;
-    const firstSymbol = style.layers.find((l) => l.type === 'symbol')?.id;
+    // The trips go over all of the basemap's roads and borders and under the names on top of them. (Not simply under
+    // the first name layer: the light basemap has one below its roads, which would then cover the trips.)
+    const firstSymbol = style.layers[style.layers.map((l) => l.type !== 'symbol').lastIndexOf(true) + 1]?.id;
 
     // Quieter basemap place names so the station labels lead.
     for (const l of style.layers) {
       if (l.type === 'symbol' && /^place_/.test(l.id) && !/country|continent|state/.test(l.id)) {
-        map.setPaintProperty(l.id, 'text-opacity', 0.45);
+        map.setPaintProperty(l.id, 'text-opacity', look().places);
       }
     }
 
@@ -332,7 +439,7 @@ export class TripMap {
         source: 'corridors',
         layout: round,
         paint: {
-          'line-color': lineColorByRank,
+          'line-color': lineColorByRank(),
           'line-width': lineWidth(3),
           'line-blur': 6,
           'line-opacity': ['case', ['boolean', ['feature-state', 'selected'], false], 0.55, ['boolean', ['feature-state', 'hover'], false], 0.5, 0],
@@ -348,16 +455,16 @@ export class TripMap {
         source: 'corridors',
         layout: round,
         paint: {
-          'line-color': COLORS.ink,
+          'line-color': look().outline,
           'line-gap-width': lineWidth(1),
           'line-width': ['case', ['boolean', ['feature-state', 'selected'], false], 1.6, 1.2],
           'line-blur': 0.8,
-          'line-opacity': ['case', ['boolean', ['feature-state', 'selected'], false], 0.5, ['boolean', ['feature-state', 'hover'], false], 0.35, 0],
+          'line-opacity': ['case', ['boolean', ['feature-state', 'selected'], false], look().outlineOpacity.selected, ['boolean', ['feature-state', 'hover'], false], look().outlineOpacity.hover, 0],
         },
       },
       firstSymbol,
     );
-    // Which way each trip goes: small dark arrowheads sitting in the line, with a hairline of the line's colour round them
+    // Which way each trip goes: small arrowheads (dark, or white in light mode) sitting in the line, with a hairline of the line's colour round them
     map.addLayer(
       {
         id: 'cor-arrows',
@@ -374,8 +481,8 @@ export class TripMap {
           'icon-keep-upright': false,
         },
         paint: {
-          'icon-color': COLORS.arrow,
-          'icon-halo-color': lineColorByRank,
+          'icon-color': look().arrow,
+          'icon-halo-color': lineColorByRank(),
           'icon-halo-width': ['interpolate', ['linear'], ['zoom'], 3, 1.6, 12, 2.2],
           'icon-opacity': 0,
         },
@@ -404,7 +511,7 @@ export class TripMap {
       source: 'stations',
       paint: {
         'circle-radius': stationRadius(),
-        'circle-color': ['case', ['>', ['get', 'out'], 0], COLORS.ink, COLORS.night],
+        'circle-color': ['case', ['>', ['get', 'out'], 0], look().ink, look().night],
         // ring in the provider's colour, so you can tell whose pickup point it is
         'circle-stroke-color': pColor('now'),
         'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 4, 1.4, 10, 2.2],
@@ -429,14 +536,17 @@ export class TripMap {
             'text-max-width': 12,
             'symbol-sort-key': ['*', -1, ['get', 'out']],
           },
-          paint: { 'text-color': color, 'text-halo-color': 'rgba(12, 14, 18, 0.92)', 'text-halo-width': 1.5, 'text-opacity': 0 },
+          paint: { 'text-color': color, 'text-halo-color': `rgba(${look().halo}, 0.92)`, 'text-halo-width': 1.5, 'text-opacity': 0 },
         });
-      map.addLayer(label('st-label-hub', 0, ['>=', ['get', 'out'], 3], [11.5, 13.5], COLORS.ink));
-      map.addLayer(label('st-label', 5.6, ['<', ['get', 'out'], 3], [10.5, 12.5], ['case', ['>', ['get', 'out'], 0], COLORS.ink, '#9aa1ab']));
+      map.addLayer(label('st-label-hub', 0, ['>=', ['get', 'out'], 3], [11.5, 13.5], look().ink));
+      map.addLayer(label('st-label', 5.6, ['<', ['get', 'out'], 3], [10.5, 12.5], ['case', ['>', ['get', 'out'], 0], look().ink, look().muted]));
     }
 
-    this.addPlanLayers();
+    this.addPlanLayers(again);
+  }
 
+  private listen() {
+    const map = this.map;
     map.on('mousemove', (e) => {
       cancelAnimationFrame(this.raf);
       this.raf = requestAnimationFrame(() => this.onMove(e.point, e.originalEvent));
@@ -451,7 +561,7 @@ export class TripMap {
 
   // ---------- trip planning overlays ----------
 
-  private addPlanLayers() {
+  private addPlanLayers(again: boolean) {
     const map = this.map;
     const round = { 'line-cap': 'round', 'line-join': 'round' } as const;
     const fade = { duration: 700, delay: 0 };
@@ -462,8 +572,8 @@ export class TripMap {
     map.addSource('flow', { type: 'geojson', data: emptyFc(), lineMetrics: true });
 
     // Under the trips: how far you'll travel to a car (a circle, or everything within that distance of your road).
-    // A faint fill with a soft edge, in neutral white so it never looks like one site's trips.
-    map.addLayer({ id: 'plan-area-fill', type: 'fill', source: 'plan-area', paint: { 'fill-color': COLORS.ink, 'fill-opacity': 0, 'fill-opacity-transition': fade } }, 'cor-later');
+    // A faint fill with a soft edge, in neutral ink so it never looks like one site's trips.
+    map.addLayer({ id: 'plan-area-fill', type: 'fill', source: 'plan-area', paint: { 'fill-color': look().ink, 'fill-opacity': 0, 'fill-opacity-transition': fade } }, 'cor-later');
     map.addLayer(
       {
         id: 'plan-area-feather',
@@ -471,7 +581,7 @@ export class TripMap {
         source: 'plan-area',
         layout: round,
         paint: {
-          'line-color': COLORS.ink,
+          'line-color': look().ink,
           'line-width': ['interpolate', ['linear'], ['zoom'], 4, 10, 10, 24],
           'line-blur': ['interpolate', ['linear'], ['zoom'], 4, 10, 10, 24],
           'line-opacity': 0,
@@ -481,7 +591,7 @@ export class TripMap {
       'cor-later',
     );
     map.addLayer(
-      { id: 'plan-area-edge', type: 'line', source: 'plan-area', layout: round, paint: { 'line-color': COLORS.ink, 'line-width': 1, 'line-opacity': 0, 'line-opacity-transition': fade } },
+      { id: 'plan-area-edge', type: 'line', source: 'plan-area', layout: round, paint: { 'line-color': look().ink, 'line-width': 1, 'line-opacity': 0, 'line-opacity-transition': fade } },
       'cor-later',
     );
     // Your road from start to destination: a thin line with small chevrons pointing the way
@@ -501,14 +611,14 @@ export class TripMap {
           'icon-rotation-alignment': 'map',
           'icon-keep-upright': false,
         },
-        paint: { 'icon-color': COLORS.ink, 'icon-opacity': 0, 'icon-opacity-transition': fade },
+        paint: { 'icon-color': look().ink, 'icon-opacity': 0, 'icon-opacity-transition': fade },
       },
       'cor-later',
     );
     // Over the trips, only while it plays: the glow that runs along your road as it draws in
     map.addLayer({ id: 'plan-route-glow', type: 'line', source: 'plan-route', layout: round, paint: { 'line-width': 12, 'line-blur': 9, 'line-gradient': solid(0) } }, 'cor-focus');
     // On top: dotted train/bus legs for the selected trip, the light running along it, and your start / destination
-    map.addLayer({ id: 'plan-legs', type: 'line', source: 'plan-legs', layout: round, paint: { 'line-color': COLORS.ink, 'line-width': 2.6, 'line-opacity': 0.95, 'line-dasharray': [0.1, 1.9] } });
+    map.addLayer({ id: 'plan-legs', type: 'line', source: 'plan-legs', layout: round, paint: { 'line-color': look().ink, 'line-width': 2.6, 'line-opacity': 0.95, 'line-dasharray': [0.1, 1.9] } });
     // The light that runs along the selected trip: a soft halo with a crisp bright core
     map.addLayer({
       id: 'flow-halo',
@@ -534,8 +644,8 @@ export class TripMap {
       source: 'plan-points',
       paint: {
         'circle-radius': 9,
-        'circle-color': ['match', ['get', 'kind'], 'from', COLORS.ink, COLORS.night],
-        'circle-stroke-color': COLORS.ink,
+        'circle-color': ['match', ['get', 'kind'], 'from', look().ink, look().night],
+        'circle-stroke-color': look().ink,
         'circle-stroke-width': 2.5,
       },
     });
@@ -543,7 +653,7 @@ export class TripMap {
       id: 'plan-points-core',
       type: 'circle',
       source: 'plan-points',
-      paint: { 'circle-radius': 3, 'circle-color': ['match', ['get', 'kind'], 'from', COLORS.night, COLORS.ink] },
+      paint: { 'circle-radius': 3, 'circle-color': ['match', ['get', 'kind'], 'from', look().night, look().ink] },
     });
     if (this.hasGlyphs) {
       map.addLayer({
@@ -559,11 +669,12 @@ export class TripMap {
           'text-allow-overlap': true,
           'text-ignore-placement': true,
         },
-        paint: { 'text-color': COLORS.ink, 'text-halo-color': 'rgba(12, 14, 18, 0.95)', 'text-halo-width': 1.8 },
+        paint: { 'text-color': look().ink, 'text-halo-color': `rgba(${look().halo}, 0.95)`, 'text-halo-width': 1.8 },
       });
     }
     this.setLegs(this.legs);
-    this.applyPlan();
+    if (again) this.planSig = this.planKey = ''; // drawn before, but not on this basemap
+    this.applyPlan(again);
     this.applyFlow();
   }
 
@@ -597,7 +708,8 @@ export class TripMap {
     this.map.setPaintProperty('plan-route-arrows', 'icon-opacity', look === 'done' ? 0.55 : 0);
   }
 
-  private applyPlan() {
+  /** `instant`: show the plan as it is, without the circle growing or the road drawing itself. */
+  private applyPlan(instant = false) {
     const p = this.plan;
     const points: Feature[] = [];
     if (p?.from) points.push({ type: 'Feature', properties: { kind: 'from', label: isMyLocation(p.from.label) ? tr('You', 'Du') : p.from.label }, geometry: { type: 'Point', coordinates: [p.from.lon, p.from.lat] } });
@@ -616,7 +728,7 @@ export class TripMap {
     const radiusChanged = radius !== this.planRadius;
     this.planKey = key;
     this.planRadius = radius;
-    const still = prefersReducedMotion();
+    const still = instant || prefersReducedMotion();
 
     if (!p) {
       this.stop('plan-area');
@@ -663,7 +775,7 @@ export class TripMap {
       this.showArea(false);
       this.setSourceData('plan-area', []);
       this.routeLook('hidden');
-      if (still) return;
+      if (prefersReducedMotion()) return;
       const t0 = performance.now();
       this.play('plan-route', (ts) => {
         const head = -0.05 + easeInOut(((ts - t0) % 1400) / 1400) * 1.1;
@@ -733,6 +845,7 @@ export class TripMap {
   }
 
   private onMove(point: maplibregl.Point, ev: MouseEvent) {
+    if (!this.loaded) return;
     const { station, corridors } = this.queryAt(point);
     const canvas = this.map.getCanvas();
     if (station) {
@@ -810,6 +923,7 @@ export class TripMap {
   }
 
   private onClick(point: maplibregl.Point, lngLat: maplibregl.LngLat) {
+    if (!this.loaded) return;
     this.closeChooser();
     this.tooltip.hidden = true;
     const { station, corridors } = this.queryAt(point);
@@ -868,19 +982,20 @@ export class TripMap {
     if (this.selectedIdx != null) this.map.setFeatureState({ source: 'corridors', id: this.selectedIdx }, { selected: true });
     if (!this.shown) return; // still invisible: reveal() paints them
     // Dim everything else while one route is selected
-    for (const [layer, base] of Object.entries(BASE_LAYERS)) {
+    for (const [layer, base] of Object.entries(look().lines)) {
       this.map.setPaintProperty(layer, 'line-opacity', id ? ['case', ['==', ['get', 'id'], id], base, base * 0.22] : base);
     }
     this.map.setPaintProperty('cor-arrows', 'icon-opacity', id ? ['case', ['==', ['get', 'id'], id], 1, 0.12] : ARROW_OPACITY);
+    // The pulse is dimmed through its colour, so that its opacity can stay one number for all routes (see paintPulse)
+    this.map.setPaintProperty('cor-pulse', 'line-color', id ? ['case', ['==', ['get', 'id'], id], lineColor('now'), faded(lineColor('now'), 0.15)] : lineColor('now'));
     this.paintPulse(0.35);
   }
 
   // ---------- "ends soon" pulse ----------
 
+  /** Always a plain number: with an opacity per route, MapLibre would rebuild every route for each step of the pulse. */
   private paintPulse(level: number) {
-    if (!this.shown) return;
-    const id = this.selectedId;
-    this.map.setPaintProperty('cor-pulse', 'line-opacity', id ? ['case', ['==', ['get', 'id'], id], level, level * 0.15] : level);
+    if (this.shown) this.map.setPaintProperty('cor-pulse', 'line-opacity', level);
   }
 
   private startPulse() {
@@ -951,8 +1066,8 @@ export class TripMap {
 
   /** Light at `head` (0 = start of the trip, 1 = end), or none. */
   private paintFlow(head: number | null) {
-    this.map.setPaintProperty('flow-halo', 'line-gradient', head === null ? solid(0) : gradient(glow(head, 0.3, 0.6), [head]));
-    this.map.setPaintProperty('flow-core', 'line-gradient', head === null ? solid(0) : gradient(glow(head, 0.2, 0.95), [head]));
+    this.map.setPaintProperty('flow-halo', 'line-gradient', head === null ? solid(0) : gradient(glow(head, 0.3, 0.6), [head], look().lightRgb));
+    this.map.setPaintProperty('flow-core', 'line-gradient', head === null ? solid(0) : gradient(glow(head, 0.2, 0.95), [head], look().lightRgb));
   }
 
   private applyFlow() {
@@ -982,8 +1097,9 @@ export class TripMap {
   }
 
   setData(corridors: Corridor[], stations: Station[], shapes: Shapes, keepChooser = false) {
-    if (!this.loaded) return;
+    this.data = { corridors, stations, shapes };
     if (!keepChooser) this.closeChooser();
+    if (!this.loaded) return;
     this.corridors = new Map(corridors.map((c) => [c.id, c]));
     this.stations = new Map(stations.map((s) => [s.code, s]));
     this.indexOf = new Map();
@@ -999,7 +1115,7 @@ export class TripMap {
         id: i,
         properties: (() => {
           const shade = shadeColors(c.provider, c.shade ?? 0);
-          return { id: c.id, provider: c.provider, rank: c.rank, cars: c.carCount, expiring: c.expiresSoon, cNow: shade.now, cSoon: shade.soon, cLater: shade.later };
+          return { id: c.id, provider: c.provider, rank: c.rank, cars: c.carCount, expiring: c.expiresSoon, cNow: shade.now, cSoon: shade.soon, cLater: shade.later, cEdge: mix(shade.now, '#000000', 0.3) };
         })(),
         geometry: { type: 'LineString' as const, coordinates: lineFor(c, shapes) },
       };
@@ -1033,17 +1149,25 @@ export class TripMap {
       () => {
         this.shown = true;
         this.select(this.selectedId);
-        map.setPaintProperty('st-glow', 'circle-opacity', GLOW_OPACITY);
-        map.setPaintProperty('st-dot', 'circle-opacity', 1);
-        map.setPaintProperty('st-dot', 'circle-stroke-opacity', 0.95);
-        for (const id of ['st-label-hub', 'st-label']) if (map.getLayer(id)) map.setPaintProperty(id, 'text-opacity', 1);
+        this.showStations();
         // afterwards, dimming and undimming should be quick again
         window.setTimeout(() => {
-          for (const [layer, prop] of layers) map.setPaintProperty(layer, `${prop}-transition`, { duration: 300, delay: 0 });
+          if (!this.loaded) return; // a new basemap is on its way: its layers start out quick
+          for (const [layer, prop] of layers) if (map.getLayer(layer)) map.setPaintProperty(layer, `${prop}-transition`, { duration: 300, delay: 0 });
         }, INTRO_MS + 800);
       },
       still ? 0 : 140,
     );
+  }
+
+  /** The pick-up points, the light around them and their names (invisible until the trips are revealed). */
+  private showStations() {
+    if (!this.loaded) return;
+    const map = this.map;
+    map.setPaintProperty('st-glow', 'circle-opacity', GLOW_OPACITY);
+    map.setPaintProperty('st-dot', 'circle-opacity', 1);
+    map.setPaintProperty('st-dot', 'circle-stroke-opacity', 0.95);
+    for (const id of ['st-label-hub', 'st-label']) if (map.getLayer(id)) map.setPaintProperty(id, 'text-opacity', 1);
   }
 
   // ---------- pick-up and drop-off of the selected trip ----------

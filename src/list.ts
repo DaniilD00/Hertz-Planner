@@ -10,6 +10,7 @@ import { createPlacePicker } from './placepicker';
 import { planMode, type Place, type PlanMatch, type PlanMode } from './plan';
 import { stationLabel } from './normalize';
 import { setLineVars } from './shades';
+import { theme } from './theme';
 import { PROVIDERS, PROVIDER_ORDER, isProvider } from './providers';
 import type { Corridor, Model, ProviderId, ProviderStatus, Station } from './types';
 
@@ -84,6 +85,8 @@ export interface SidebarHandlers {
   /** a place was picked or cleared (the map re-centres on the plan, and the trips are checked again) */
   onPlanPlacesChange(): void;
   onToggleAlerts(): void;
+  /** the sun/moon button was pressed: switch between dark and light */
+  onToggleTheme(): void;
   /** the website's "current trips on demand" link was pressed */
   onOpenLive(): void;
   /** phone: you pulled the trip list up or pushed it down */
@@ -391,6 +394,19 @@ export class Sidebar {
       },
       icon('bell'),
     );
+    // Dark ↔ light: the button shows (and names) what you get when you press it
+    const themeSwitch = h('button', { type: 'button', class: 'icon-btn theme-switch' });
+    const nameTheme = () => {
+      const label = theme() === 'dark' ? tr('Switch to light mode', 'Byt till ljust läge') : tr('Switch to dark mode', 'Byt till mörkt läge');
+      themeSwitch.setAttribute('aria-label', label);
+      themeSwitch.title = label;
+      themeSwitch.replaceChildren(icon(theme() === 'dark' ? 'sun' : 'moon'));
+    };
+    nameTheme();
+    themeSwitch.addEventListener('click', () => {
+      this.handlers.onToggleTheme();
+      nameTheme();
+    });
     const extraCount = h('span', { class: 'count-badge', 'aria-label': 'active filters' });
     const list = h('ul', { class: 'route-list', id: 'route-list' });
     list.addEventListener('mouseleave', () => this.handlers.onHover(null));
@@ -463,7 +479,7 @@ export class Sidebar {
       h(
         'header',
         { class: 'side-head' },
-        h('div', { class: 'brand' }, logo(), h('h1', null, tr('Free car trips', 'Gratis bilresor')), langSwitch, bell, refresh),
+        h('div', { class: 'brand' }, logo(), h('h1', null, tr('Free car trips', 'Gratis bilresor')), langSwitch, themeSwitch, bell, refresh),
         h('p', { class: 'headline' }, carsNow, h('span', null, tr(' cars you can take right now', ' bilar du kan ta just nu'))),
         h('p', { class: 'subline' }, liveDot, subText, liveLink),
         syncRow,

@@ -5,6 +5,14 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#0f1318" />
+    <script>
+      // Before anything is drawn, so a page left in light mode doesn't open with a flash of dark (see src/theme.ts)
+      try {
+        if (localStorage.getItem('free-car-trips.theme') === 'light') document.documentElement.dataset.theme = 'light';
+      } catch {
+        /* nothing remembered: dark */
+      }
+    </script>
     <title>Free car trips</title>
     <meta name="description" content="Map of free one-way car trips in Sweden and Norway from Hertz Freerider, DriveBack and Drive4Free." />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />

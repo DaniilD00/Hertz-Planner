@@ -1,37 +1,99 @@
-/* Night-drive palette. Hue tells you which site offers a trip (Hertz amber, DriveBack violet, Drive4Free teal:
-   main.ts sets --p, --p-soon, --p-later and --p-ink on anything with data-provider). Line style tells you when.
+/* Night-drive palette, and the same road by day (:root[data-theme='light'] below; src/theme.ts switches).
+   Hue tells you which site offers a trip (Hertz amber, DriveBack violet, Drive4Free teal: siteCss in shades.ts
+   sets --p and its relatives on anything with data-provider). Line style tells you when.
    Tail-light red is kept for offers about to end. App chrome stays neutral. Overpass is a highway-signage typeface.
    Motion: things arrive with a short rise (--ease), buttons answer a press, and anything that keeps moving
    (pulses, the light on a selected trip) means "live" or "ending". All of it stops with prefers-reduced-motion. */
 :root {
+  /* the page, and two steps away from it. --night is the page's ground in light mode too */
   --night: #0f1318;
   --night-2: #151a21;
   --night-3: #1c222b;
+  --float: var(--night-2); /* boxes above the page: menus, tooltips, dialogs */
+  --raised: var(--night-3); /* the chosen one in a track of choices */
   --rule: #262d38;
   --rule-strong: #3a4352;
   --ink: #ece8df;
   --ink-2: #b3b8c0;
   --ink-3: #7d8490;
+  --ink-lit: #fff;
   --amber: #ffb547;
   --amber-ink: #1d1408;
   --moon: #7fa0cc;
+  --moon-lit: #a9c3e6;
   --tail: #ff6b5e;
+  --warn: #ff5d4f;
+  --warn-text: #ff978c;
+  --banner: rgba(34, 22, 26, 0.94);
+  --go: #6fdc9a;
+  --go-text: #9be6b8;
   --focus: #ffd38a;
+  --hero: linear-gradient(180deg, #fffdf6 20%, #cfc6b2);
+  --halo: var(--ink); /* the glow around bright things */
+  --hatch: #46505f;
+  --hatch-key: #5a6576;
+  --arrow: #0b0906; /* direction arrows, as in map.ts */
+  --control-icon: invert(0.9); /* MapLibre's icons are drawn in black */
+  --sweep: rgba(255, 255, 255, 0.85); /* the light that runs along the open trip's line */
+  /* how strong shadows, the dark edge of the map and the dimming behind a dialog are */
+  --shadow: 1;
+  --vignette: 1;
+  --scrim: 1;
   /* defaults for anything outside a data-provider element */
   --p: var(--amber);
   --p-soon: #ffd47e;
   --p-later: #c9994f;
   --p-ink: var(--amber-ink);
+  --p-text: var(--p);
+  --p-label: var(--p-soon);
   --sidebar-w: 392px;
   --panel-w: 430px;
   /* the label column that From / To, When and Try share */
   --rail: 53px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
   --spring: cubic-bezier(0.34, 1.5, 0.64, 1);
-  --glass: rgba(15, 19, 24, 0.84);
+  --glass: color-mix(in srgb, var(--night) 84%, transparent);
   color-scheme: dark;
   /* lets <details> open and close smoothly where the browser supports it */
   interpolate-size: allow-keywords;
+}
+
+/* Light mode: pale ground, dark ink, deeper versions of the colours, and shadows instead of glows */
+:root[data-theme='light'] {
+  --night: #fcfcfb;
+  --night-2: #f3f4f5;
+  --night-3: #e8eaed;
+  --float: #fff;
+  --raised: #fff;
+  --rule: #dcdfe3;
+  --rule-strong: #b3b9c2;
+  --ink: #171c23;
+  --ink-2: #444c57;
+  --ink-3: #626b77;
+  --ink-lit: #46505d;
+  --amber: #d97706;
+  --moon: #2b5c9e;
+  --moon-lit: #1b3f72;
+  --tail: #c42d1d;
+  --warn: #d8402f;
+  --warn-text: #ad2417;
+  --banner: rgba(255, 241, 239, 0.96);
+  --go: #1f9d5b;
+  --go-text: #126a3b;
+  --focus: #b45f06;
+  --hero: linear-gradient(180deg, #171c23 20%, #3d4653);
+  --halo: transparent;
+  --hatch: #9aa3af;
+  --hatch-key: #8a94a1;
+  --arrow: #fff;
+  --control-icon: none;
+  --sweep: rgba(23, 28, 35, 0.7);
+  --p-soon: var(--amber);
+  --p-later: #b4712a;
+  --shadow: 0.3;
+  --vignette: 0.1;
+  --scrim: 0.6;
+  color-scheme: light;
 }
 
 * {
@@ -130,7 +192,7 @@ a {
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  box-shadow: inset 0 0 160px rgba(6, 8, 11, 0.55);
+  box-shadow: inset 0 0 160px rgb(6 8 11 / calc(0.55 * var(--vignette)));
 }
 
 /* Over the map until the first trips are drawn: the logo's road draws itself, again and again */
@@ -142,7 +204,7 @@ a {
   place-content: center;
   justify-items: center;
   gap: 14px;
-  background: radial-gradient(circle at 50% 46%, rgba(15, 19, 24, 0.5), rgba(15, 19, 24, 0.9));
+  background: radial-gradient(circle at 50% 46%, color-mix(in srgb, var(--night) 50%, transparent), color-mix(in srgb, var(--night) 90%, transparent));
   color: var(--ink-2);
   font-size: 14px;
   pointer-events: none;
@@ -163,7 +225,7 @@ body.ready .veil {
 .veil .veil-logo {
   width: 76px;
   height: 76px;
-  filter: drop-shadow(0 0 18px rgba(164, 141, 255, 0.35));
+  filter: drop-shadow(0 0 18px color-mix(in srgb, var(--driveback) 35%, transparent));
 }
 
 .veil-logo .logo-road {
@@ -224,9 +286,9 @@ body.ready .veil {
   inset: 0 0 -30px 0;
   z-index: -1;
   background:
-    radial-gradient(70% 90% at 0% 0%, rgba(255, 181, 71, 0.13), transparent 70%),
-    radial-gradient(60% 80% at 62% -10%, rgba(164, 141, 255, 0.1), transparent 70%),
-    radial-gradient(55% 80% at 110% 10%, rgba(53, 208, 186, 0.09), transparent 70%);
+    radial-gradient(70% 90% at 0% 0%, color-mix(in srgb, var(--hertz) 13%, transparent), transparent 70%),
+    radial-gradient(60% 80% at 62% -10%, color-mix(in srgb, var(--driveback) 10%, transparent), transparent 70%),
+    radial-gradient(55% 80% at 110% 10%, color-mix(in srgb, var(--drive4free) 9%, transparent), transparent 70%);
   background-size:
     140% 100%,
     140% 100%,
@@ -264,6 +326,10 @@ body.ready .veil {
   height: 28px;
 }
 
+.logo-end {
+  fill: var(--ink);
+}
+
 /* The road in the logo draws itself once when the page opens */
 .brand .logo-road {
   stroke-dasharray: 1;
@@ -295,11 +361,11 @@ body.ready .veil {
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
   color: var(--ink);
-  background: linear-gradient(180deg, #fffdf6 20%, #cfc6b2);
+  background: var(--hero);
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
-  filter: drop-shadow(0 0 16px rgba(236, 232, 223, 0.22));
+  filter: drop-shadow(0 0 16px color-mix(in srgb, var(--halo) 22%, transparent));
 }
 
 /* the number gives a small jump when it changes */
@@ -344,8 +410,8 @@ body.ready .veil {
 }
 
 .live-dot.on {
-  background: #6fdc9a;
-  box-shadow: 0 0 0 0 rgba(111, 220, 154, 0.5);
+  background: var(--go);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--go) 50%, transparent);
   animation: live 2.4s ease-out infinite;
 }
 
@@ -358,7 +424,7 @@ body.ready .veil {
 @keyframes live {
   70%,
   100% {
-    box-shadow: 0 0 0 7px rgba(111, 220, 154, 0);
+    box-shadow: 0 0 0 7px transparent;
   }
 }
 
@@ -394,7 +460,7 @@ body.ready .veil {
   display: block;
   width: 100%;
   height: 100%;
-  background: linear-gradient(90deg, #ffb547, #a48dff, #35d0ba);
+  background: linear-gradient(90deg, var(--hertz), var(--driveback), var(--drive4free));
   transform: translateX(-100%);
 }
 
@@ -439,7 +505,7 @@ body.ready .veil {
 
 .places:focus-within {
   border-color: color-mix(in srgb, var(--focus) 55%, var(--rule));
-  box-shadow: 0 0 0 3px rgba(255, 211, 138, 0.1);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 10%, transparent);
 }
 
 /* (two classes, to win over the generic .field column layout) */
@@ -589,8 +655,8 @@ body.ready .veil {
   list-style: none;
   border: 1px solid var(--rule-strong);
   border-radius: 12px;
-  background: var(--night-2);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.6);
+  background: var(--float);
+  box-shadow: 0 18px 44px rgb(0 0 0 / calc(0.6 * var(--shadow)));
 }
 
 .suggestions[hidden] {
@@ -741,7 +807,7 @@ body.ready .veil {
   background: var(--ink);
   box-shadow:
     0 0 0 1px var(--ink),
-    0 0 10px rgba(236, 232, 223, 0.4);
+    0 0 10px color-mix(in srgb, var(--halo) 40%, transparent);
   transition: transform 0.15s var(--ease);
 }
 
@@ -757,7 +823,7 @@ body.ready .veil {
   background: var(--ink);
   box-shadow:
     0 0 0 1px var(--ink),
-    0 0 10px rgba(236, 232, 223, 0.4);
+    0 0 10px color-mix(in srgb, var(--halo) 40%, transparent);
 }
 
 .plan-note {
@@ -767,9 +833,9 @@ body.ready .veil {
   gap: 12px;
   margin: 10px 20px 0;
   padding: 9px 12px;
-  border: 1px solid rgba(236, 232, 223, 0.08);
+  border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
   border-radius: 10px;
-  background: rgba(236, 232, 223, 0.05);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
   font-size: 13px;
 }
 
@@ -803,7 +869,7 @@ body.ready .veil {
   padding: 10px 12px 12px;
   border: 1px solid var(--rule);
   border-radius: 12px;
-  background: linear-gradient(180deg, rgba(236, 232, 223, 0.05), transparent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--ink) 5%, transparent), transparent);
   animation: rise 0.35s var(--ease);
   /* never so tall that the list below it disappears */
   flex: none;
@@ -893,6 +959,11 @@ body.ready .veil {
   font-weight: 800;
 }
 
+/* a route's deeper shades would swallow the number in light mode: the site's main colour carries it */
+:root[data-theme='light'] .chain-num {
+  background: var(--p);
+}
+
 .chain-leg-name {
   overflow: hidden;
   white-space: nowrap;
@@ -908,7 +979,7 @@ body.ready .veil {
   padding: 8px 8px 8px 12px;
   border: 1px solid color-mix(in srgb, var(--moon) 35%, var(--rule));
   border-radius: 10px;
-  background: rgba(127, 160, 204, 0.08);
+  background: color-mix(in srgb, var(--moon) 8%, transparent);
   font-size: 13px;
   animation: rise 0.4s 0.5s var(--ease) both;
 }
@@ -1131,11 +1202,11 @@ select:hover {
 }
 
 .segmented button[aria-checked='true'] {
-  background: var(--night-3);
+  background: var(--raised);
   color: var(--ink);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 1px 5px rgba(0, 0, 0, 0.45);
+    0 1px 5px rgb(0 0 0 / calc(0.45 * var(--shadow)));
 }
 
 /* "When" and "Try" line up with the From / To labels */
@@ -1219,7 +1290,7 @@ select:hover {
 }
 
 .pchip[aria-pressed='true'] .pchip-count {
-  color: var(--p-soon);
+  color: var(--p-label);
 }
 
 .pchip[aria-pressed='false'] .pchip-name {
@@ -1268,7 +1339,7 @@ select:hover {
   margin: 10px 20px 0;
   padding: 8px 12px;
   border-radius: 10px;
-  background: rgba(236, 232, 223, 0.07);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
   font-size: 13px;
   animation: drop-in 0.2s ease-out;
 }
@@ -1458,7 +1529,7 @@ select:hover {
 
 /* the site's colour, not the route's shade: a red-orange shade would read like the red "ends soon" warning */
 .status-now .route-when {
-  color: var(--p);
+  color: var(--p-text);
 }
 
 .status-now.expiring .route-when {
@@ -1566,13 +1637,13 @@ select:hover {
 
 .kind-electric,
 .kind-plugin {
-  background: rgba(111, 220, 154, 0.12);
-  color: #9be6b8;
+  background: color-mix(in srgb, var(--go) 12%, transparent);
+  color: var(--go-text);
 }
 
 /* a light passes over "New" every few seconds */
 .badge-new {
-  background: linear-gradient(100deg, var(--ink) 40%, #fff 50%, var(--ink) 60%) 100% 0 / 300% 100%;
+  background: linear-gradient(100deg, var(--ink) 40%, var(--ink-lit) 50%, var(--ink) 60%) 100% 0 / 300% 100%;
   color: var(--night);
   animation: shine 3.2s ease-in-out infinite;
 }
@@ -1595,7 +1666,7 @@ select:hover {
   padding: 2px 7px 1px 6px;
   border-radius: 5px;
   background: color-mix(in srgb, var(--p) 15%, transparent);
-  color: var(--p-soon);
+  color: var(--p-label);
   font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.01em;
@@ -1614,8 +1685,8 @@ select:hover {
 
 .badge-warn,
 .chip-warn {
-  background: rgba(255, 93, 79, 0.15);
-  color: #ff978c;
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+  color: var(--warn-text);
 }
 
 .empty {
@@ -1750,7 +1821,7 @@ select:hover {
   content: '';
   position: absolute;
   inset: -1px;
-  border: 2px solid #6fdc9a;
+  border: 2px solid var(--go);
   border-radius: inherit;
   opacity: 0;
   pointer-events: none;
@@ -1795,6 +1866,11 @@ select:hover {
     transform 0.18s var(--ease),
     box-shadow 0.18s,
     filter 0.18s;
+}
+
+/* two of the three have white text in light mode, so there the button gets deeper instead of lighter */
+:root[data-theme='light'] .btn-primary {
+  background: linear-gradient(180deg, var(--p), color-mix(in srgb, var(--p) 88%, #000));
 }
 
 .btn-primary .icon {
@@ -1846,7 +1922,7 @@ select:hover {
 }
 
 .btn-small:hover {
-  background: #fff;
+  background: var(--ink-lit);
 }
 
 .btn-small:active {
@@ -1951,8 +2027,8 @@ select:hover {
 }
 
 .btn-action.flash {
-  color: #9be6b8;
-  border-color: rgba(111, 220, 154, 0.5);
+  color: var(--go-text);
+  border-color: color-mix(in srgb, var(--go) 50%, transparent);
 }
 
 .link {
@@ -1967,7 +2043,7 @@ select:hover {
 }
 
 .link:hover {
-  color: #a9c3e6;
+  color: var(--moon-lit);
 }
 
 /* ---------- map overlays ---------- */
@@ -1985,7 +2061,7 @@ select:hover {
   color: var(--ink-2);
   font-size: 12.5px;
   z-index: 3;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 10px 30px rgb(0 0 0 / calc(0.35 * var(--shadow)));
   animation: rise 0.5s 0.4s var(--ease) both;
 }
 
@@ -2039,13 +2115,14 @@ select:hover {
 }
 
 .lg-site {
-  background: var(--p);
+  /* the site's shades side by side: overlapping routes are drawn in different ones */
+  background: linear-gradient(90deg, var(--p-shades));
   box-shadow: 0 0 8px color-mix(in srgb, var(--p) 55%, transparent);
 }
 /* Availability styles are drawn in neutral ink: they apply to every site's colour */
 .lg-now {
   background: var(--ink);
-  box-shadow: 0 0 8px rgba(236, 232, 223, 0.45);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--ink) 45%, transparent);
 }
 .lg-expiring {
   background: var(--ink);
@@ -2053,7 +2130,7 @@ select:hover {
 }
 @keyframes lg-pulse {
   50% {
-    box-shadow: 0 0 12px 3px rgba(236, 232, 223, 0.6);
+    box-shadow: 0 0 12px 3px color-mix(in srgb, var(--ink) 60%, transparent);
   }
 }
 .lg-soon {
@@ -2064,7 +2141,7 @@ select:hover {
   opacity: 0.7;
 }
 
-/* Direction: a black arrowhead outlined in the line's colour, like on the map */
+/* Direction: an arrowhead outlined in the line's colour, like on the map */
 .lg-arrow {
   position: relative;
   background: var(--amber);
@@ -2077,7 +2154,7 @@ select:hover {
   clip-path: polygon(0 0, 100% 50%, 0 100%, 28% 50%);
 }
 
-/* the outline: a slightly bigger arrow in the line's colour behind the dark one */
+/* the outline: a slightly bigger arrow in the line's colour behind it */
 .lg-arrow::before {
   top: -3.5px;
   left: 10px;
@@ -2091,7 +2168,7 @@ select:hover {
   left: 11.5px;
   width: 7px;
   height: 8px;
-  background: #0b0906;
+  background: var(--arrow);
 }
 
 /* shades of one colour: overlapping routes of a site */
@@ -2131,7 +2208,7 @@ select:hover {
   height: 14px;
   margin: 0 8px;
   border-radius: 50%;
-  /* white dot with a ring in every site's colour (the ring colours are set in main.ts) */
+  /* a dot with a ring in every site's colour (the ring colours are set in main.ts) */
   background: var(--ink);
 }
 
@@ -2147,9 +2224,9 @@ select:hover {
   padding: 9px 12px 8px;
   border: 1px solid var(--rule-strong);
   border-radius: 10px;
-  background: rgba(21, 26, 33, 0.96);
+  background: color-mix(in srgb, var(--float) 96%, transparent);
   backdrop-filter: blur(8px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 32px rgb(0 0 0 / calc(0.5 * var(--shadow)));
   font-size: 13px;
   pointer-events: none;
 }
@@ -2228,11 +2305,11 @@ select:hover {
   max-width: min(600px, calc(100% - 140px));
   padding: 8px 8px 8px 14px;
   translate: -50% 0;
-  border: 1px solid rgba(255, 93, 79, 0.4);
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
   border-radius: 12px;
-  background: rgba(34, 22, 26, 0.94);
+  background: var(--banner);
   backdrop-filter: blur(8px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 12px 32px rgb(0 0 0 / calc(0.4 * var(--shadow)));
   font-size: 13.5px;
   animation: banner-in 0.35s var(--ease);
 }
@@ -2281,9 +2358,9 @@ select:hover {
   overflow: hidden;
   border: 1px solid var(--rule-strong);
   border-radius: 13px;
-  background: rgba(21, 26, 33, 0.96);
+  background: color-mix(in srgb, var(--float) 96%, transparent);
   backdrop-filter: blur(10px);
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 18px 44px rgb(0 0 0 / calc(0.55 * var(--shadow)));
   font-size: 13.5px;
   animation: toast-in 0.4s var(--spring);
   transition: left 0.3s var(--ease);
@@ -2311,7 +2388,7 @@ select:hover {
   right: 0;
   bottom: 0;
   height: 2px;
-  background: linear-gradient(90deg, #ffb547, #a48dff, #35d0ba);
+  background: linear-gradient(90deg, var(--hertz), var(--driveback), var(--drive4free));
   transform-origin: left;
   animation: run-out linear forwards;
 }
@@ -2334,9 +2411,9 @@ select:hover {
   padding: 10px;
   border: 1px solid var(--rule-strong);
   border-radius: 12px;
-  background: var(--night-2);
+  background: var(--float);
   color: var(--ink);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 14px 36px rgb(0 0 0 / calc(0.55 * var(--shadow)));
   animation: pop-in 0.2s var(--ease);
 }
 
@@ -2415,7 +2492,7 @@ select:hover {
   font-weight: 800;
   letter-spacing: 0.02em;
   white-space: nowrap;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 6px 16px rgb(0 0 0 / calc(0.5 * var(--shadow)));
   animation: pin-drop 0.5s var(--spring) both;
 }
 
@@ -2433,11 +2510,11 @@ select:hover {
 }
 
 .pin-to .pin-tag {
-  background: var(--night-2);
-  color: var(--p-soon);
+  background: var(--float);
+  color: var(--p-label);
   box-shadow:
     0 0 0 1px var(--p),
-    0 6px 16px rgba(0, 0, 0, 0.5);
+    0 6px 16px rgb(0 0 0 / calc(0.5 * var(--shadow)));
   animation-delay: 0.12s;
 }
 
@@ -2498,12 +2575,12 @@ select:hover {
   transition: right 0.3s var(--ease);
 }
 
-/* MapLibre controls in the dark */
+/* MapLibre controls in the page's colours */
 .maplibregl-ctrl-group {
-  background: var(--night-2) !important;
+  background: var(--float) !important;
   border: 1px solid var(--rule);
   border-radius: 9px !important;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35) !important;
+  box-shadow: 0 6px 18px rgb(0 0 0 / calc(0.35 * var(--shadow))) !important;
   overflow: hidden;
 }
 .maplibregl-ctrl-group button + button {
@@ -2516,7 +2593,7 @@ select:hover {
   background: var(--night-3) !important;
 }
 .maplibregl-ctrl-group .maplibregl-ctrl-icon {
-  filter: invert(0.9);
+  filter: var(--control-icon);
 }
 /* "show all trips", under the zoom buttons */
 .fit-all {
@@ -2532,14 +2609,14 @@ select:hover {
   color: var(--ink);
 }
 .maplibregl-ctrl-attrib {
-  background: rgba(15, 19, 24, 0.75) !important;
+  background: color-mix(in srgb, var(--night) 75%, transparent) !important;
   color: var(--ink-3);
 }
 .maplibregl-ctrl-attrib a {
   color: var(--ink-2);
 }
 .maplibregl-ctrl-attrib-button {
-  filter: invert(0.9);
+  filter: var(--control-icon);
 }
 
 /* ---------- details panel ---------- */
@@ -2555,7 +2632,7 @@ select:hover {
   border: 1px solid var(--rule);
   border-radius: 16px;
   background: var(--night);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 24px 64px rgb(0 0 0 / calc(0.6 * var(--shadow)));
   scrollbar-width: thin;
   scrollbar-color: var(--rule-strong) transparent;
 }
@@ -2618,7 +2695,7 @@ select:hover {
   align-items: center;
   gap: 8px;
   margin: 0 44px 8px 0;
-  color: var(--p-soon);
+  color: var(--p-label);
   font-size: 13px;
   font-weight: 600;
 }
@@ -2633,7 +2710,7 @@ select:hover {
 }
 
 .panel-status.status-now {
-  color: var(--p);
+  color: var(--p-text);
 }
 
 /* a ring keeps spreading from the dot while the trip can be taken */
@@ -2707,7 +2784,7 @@ select:hover {
 .strip-line i {
   position: absolute;
   inset: 0;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.85), transparent) 0 0 / 34% 100% no-repeat;
+  background: linear-gradient(90deg, transparent, var(--sweep), transparent) 0 0 / 34% 100% no-repeat;
   animation: strip-run 2.6s var(--ease) infinite;
 }
 
@@ -2791,7 +2868,7 @@ select:hover {
   padding: 9px 8px 8px 10px;
   border: 1px solid var(--rule);
   border-radius: 11px;
-  background: rgba(21, 26, 33, 0.7);
+  background: color-mix(in srgb, var(--night-2) 70%, transparent);
   transition:
     border-color 0.2s,
     transform 0.2s var(--ease);
@@ -2806,7 +2883,7 @@ select:hover {
   width: 15px;
   height: 15px;
   margin-bottom: 4px;
-  color: var(--p-soon);
+  color: var(--p-label);
 }
 
 .fact strong {
@@ -2916,7 +2993,7 @@ select:hover {
   padding: 2px 8px 1px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--p) 16%, transparent);
-  color: var(--p-soon);
+  color: var(--p-label);
   font-size: 12.5px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
@@ -2965,7 +3042,7 @@ select:hover {
 }
 
 .seg-return {
-  background: repeating-linear-gradient(135deg, #46505f 0 3px, transparent 3px 7px);
+  background: repeating-linear-gradient(135deg, var(--hatch) 0 3px, transparent 3px 7px);
 }
 
 .tick {
@@ -2973,7 +3050,7 @@ select:hover {
   top: -3px;
   bottom: -3px;
   width: 1px;
-  background: rgba(236, 232, 223, 0.35);
+  background: color-mix(in srgb, var(--ink) 35%, transparent);
 }
 
 .tick span {
@@ -2993,7 +3070,7 @@ select:hover {
   margin-left: -1px;
   border-radius: 1px;
   background: var(--ink);
-  box-shadow: 0 0 8px rgba(236, 232, 223, 0.6);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--halo) 60%, transparent);
 }
 
 .now-mark span {
@@ -3035,7 +3112,7 @@ select:hover {
   background: var(--p-later);
 }
 .lg-return::before {
-  background: repeating-linear-gradient(135deg, #5a6576 0 2px, transparent 2px 5px);
+  background: repeating-linear-gradient(135deg, var(--hatch-key) 0 2px, transparent 2px 5px);
 }
 
 .times,
@@ -3071,7 +3148,7 @@ dd {
 }
 
 .rel.warn {
-  color: #ff978c;
+  color: var(--warn-text);
 }
 
 .limits {
@@ -3101,7 +3178,7 @@ dd {
 .shared {
   padding: 8px 10px;
   border-radius: 9px;
-  background: rgba(127, 160, 204, 0.1);
+  background: color-mix(in srgb, var(--moon) 10%, transparent);
 }
 
 .car-book {
@@ -3110,7 +3187,7 @@ dd {
   padding: 8px 14px 7px;
   border: 1px solid color-mix(in srgb, var(--p) 65%, transparent);
   border-radius: 9px;
-  color: var(--p-soon);
+  color: var(--p-label);
   font-size: 13.5px;
   font-weight: 700;
   text-decoration: none;
@@ -3195,13 +3272,13 @@ dd {
 }
 
 .open-state.open {
-  color: #9be6b8;
+  color: var(--go-text);
 }
 
 .open-state.open .dot {
-  border-color: #6fdc9a;
-  background: #6fdc9a;
-  box-shadow: 0 0 8px rgba(111, 220, 154, 0.6);
+  border-color: var(--go);
+  background: var(--go);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--go) 60%, transparent);
 }
 
 .kiosk {
@@ -3348,7 +3425,7 @@ details.more summary {
   margin: 5px 0 0;
   padding: 6px 10px 5px;
   border-radius: 8px;
-  background: rgba(127, 160, 204, 0.1);
+  background: color-mix(in srgb, var(--moon) 10%, transparent);
   color: var(--ink);
   font-size: 13px;
 }
@@ -3356,7 +3433,7 @@ details.more summary {
 /* while they are looked up, a light sweeps across */
 .leg-transit-time.loading {
   color: var(--ink-3);
-  background: linear-gradient(90deg, rgba(127, 160, 204, 0.06) 0 35%, rgba(127, 160, 204, 0.16) 50%, rgba(127, 160, 204, 0.06) 65% 100%) 100% 0 / 300% 100%;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--moon) 6%, transparent) 0 35%, color-mix(in srgb, var(--moon) 16%, transparent) 50%, color-mix(in srgb, var(--moon) 6%, transparent) 65% 100%) 100% 0 / 300% 100%;
   animation: search-sweep 1.3s ease-in-out infinite;
 }
 
@@ -3369,7 +3446,7 @@ details.more summary {
   margin: 10px 0 4px;
   padding: 9px 12px;
   border-radius: 9px;
-  background: rgba(236, 232, 223, 0.05);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
   color: var(--ink-2);
   font-size: 13px;
 }
@@ -3406,9 +3483,9 @@ dialog.dialog {
   overflow-y: auto;
   border: 1px solid var(--rule-strong);
   border-radius: 18px;
-  background: var(--night-2);
+  background: var(--float);
   color: var(--ink);
-  box-shadow: 0 40px 110px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 40px 110px rgb(0 0 0 / calc(0.65 * var(--shadow)));
 }
 
 dialog.dialog[open] {
@@ -3416,7 +3493,7 @@ dialog.dialog[open] {
 }
 
 dialog.dialog::backdrop {
-  background: rgba(6, 8, 11, 0.62);
+  background: rgb(6 8 11 / calc(0.62 * var(--scrim, 1)));
   backdrop-filter: blur(5px);
   animation: fade-in 0.25s ease-out;
 }
@@ -3492,14 +3569,14 @@ dialog.dialog::backdrop {
 }
 
 .dialog-status.bad {
-  color: #ff978c !important;
+  color: var(--warn-text) !important;
 }
 
 .dialog-connected {
   padding: 12px 16px 14px;
-  border: 1px solid rgba(111, 220, 154, 0.35);
+  border: 1px solid color-mix(in srgb, var(--go) 35%, transparent);
   border-radius: 12px;
-  background: rgba(111, 220, 154, 0.07);
+  background: color-mix(in srgb, var(--go) 7%, transparent);
 }
 
 .dialog-connected .btn-ghost {
@@ -3519,7 +3596,7 @@ dialog.dialog::backdrop {
   }
 
   .map-wrap::after {
-    box-shadow: inset 0 0 70px rgba(6, 8, 11, 0.5);
+    box-shadow: inset 0 0 70px rgb(6 8 11 / calc(0.5 * var(--vignette)));
   }
 
   .sidebar {
@@ -3532,7 +3609,7 @@ dialog.dialog::backdrop {
     border-top: 1px solid var(--rule);
     border-right: 0;
     border-radius: 18px 18px 0 0;
-    box-shadow: 0 -12px 40px rgba(0, 0, 0, 0.5);
+    box-shadow: 0 -12px 40px rgb(0 0 0 / calc(0.5 * var(--shadow)));
     transform: translateY(calc(100% - 128px));
     transition: transform 0.38s var(--ease);
   }
@@ -3674,6 +3751,19 @@ dialog.dialog::backdrop {
 
   .panel-title {
     font-size: 23px;
+  }
+}
+
+/* narrow phones: the title and the four buttons keep to one line */
+@media (max-width: 400px) {
+  .brand {
+    gap: 7px;
+  }
+}
+
+@media (max-width: 340px) {
+  .brand .logo {
+    display: none;
   }
 }
 

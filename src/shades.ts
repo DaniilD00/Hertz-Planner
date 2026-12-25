@@ -3,7 +3,8 @@
 // Hertz trips along the E4 reads as several lines instead of one orange band. A route that overlaps nothing keeps
 // the site's main colour.
 
-import { PROVIDERS } from './providers';
+import { PROVIDERS, PROVIDER_ORDER } from './providers';
+import { theme, type Theme } from './theme';
 import type { Corridor, ProviderId } from './types';
 
 type LonLat = [number, number];
@@ -20,20 +21,25 @@ export function mix(a: string, b: string, t: number): string {
 
 export interface ShadeColors {
   now: string; // solid line
-  soon: string; // dashed: lighter
+  soon: string; // dashed: lighter (in light mode the same, since a lighter line fades into the pale map)
   later: string; // dotted: deeper and greyer
 }
 
 const colorCache = new Map<string, ShadeColors>();
 
+/** Shade numbers wrap round, so any number names one of the site's shades. */
+function shadeIndex(provider: ProviderId, shade: number): number {
+  const n = PROVIDERS[provider].shades.dark.length;
+  return ((shade % n) + n) % n;
+}
+
 /** The three line colours for shade number `shade` of a site. */
-export function shadeColors(provider: ProviderId, shade = 0): ShadeColors {
-  const key = `${provider}:${shade}`;
+export function shadeColors(provider: ProviderId, shade = 0, t: Theme = theme()): ShadeColors {
+  const key = `${t}:${provider}:${shade}`;
   let c = colorCache.get(key);
   if (!c) {
-    const list = PROVIDERS[provider].shades;
-    const now = list[((shade % list.length) + list.length) % list.length];
-    c = { now, soon: mix(now, '#ffffff', 0.35), later: mix(now, '#5c6270', 0.3) };
+    const now = PROVIDERS[provider].shades[t][shadeIndex(provider, shade)];
+    c = { now, soon: t === 'light' ? now : mix(now, '#ffffff', 0.35), later: mix(now, '#5c6270', 0.3) };
     colorCache.set(key, c);
   }
   return c;
@@ -82,7 +88,7 @@ export function assignShades(corridors: Corridor[], lineOf: (c: Corridor) => Lon
     bySite.get(c.provider)!.push(c);
   }
   for (const [site, group] of bySite) {
-    const n = PROVIDERS[site].shades.length;
+    const n = PROVIDERS[site].shades.dark.length;
     const inCell = new Map<string, number[]>();
     group.forEach((c, i) => {
       for (const key of cellsOf(lineOf(c))) {
@@ -123,11 +129,36 @@ export function assignShades(corridors: Corridor[], lineOf: (c: Corridor) => Lon
   return out;
 }
 
-/** Let CSS draw an element in a route's own line colours (list stripes, chooser swatches): --line, --line-soon, --line-later. */
+/** Let CSS draw an element in a route's own line colours (list stripes, chooser swatches): see `data-line` in siteCss. */
 export function setLineVars<T extends HTMLElement>(el: T, provider: ProviderId, shade = 0): T {
-  const c = shadeColors(provider, shade);
-  el.style.setProperty('--line', c.now);
-  el.style.setProperty('--line-soon', c.soon);
-  el.style.setProperty('--line-later', c.later);
+  el.dataset.line = `${provider}-${shadeIndex(provider, shade)}`;
   return el;
+}
+
+/**
+ * The sites' colours as CSS variables for both themes, generated from the same table the map uses so the two can't
+ * drift apart. The page picks the theme with `data-theme` on <html>, so switching needs no elements drawn again.
+ *   anywhere              --hertz, --driveback, --drive4free (each site's main colour)
+ *   data-provider="…"     --p, --p-soon, --p-later, --p-ink, --p-text, --p-label, --p-shades (its shades side by side)
+ *   data-line="hertz-1"   --line, --line-soon, --line-later (one shade of a site)
+ */
+export function siteCss(): string {
+  const rules: string[] = [];
+  for (const t of ['dark', 'light'] as const) {
+    const root = t === 'light' ? ':root[data-theme="light"]' : ':root';
+    const under = t === 'light' ? `${root} ` : '';
+    rules.push(`${root}{${PROVIDER_ORDER.map((id) => `--${id}:${PROVIDERS[id].colors[t].now}`).join(';')}}`);
+    for (const id of PROVIDER_ORDER) {
+      const c = PROVIDERS[id].colors[t];
+      const shades = PROVIDERS[id].shades[t];
+      rules.push(
+        `${under}[data-provider="${id}"]{--p:${c.now};--p-soon:${c.soon};--p-later:${c.later};--p-ink:${c.ink};--p-text:${c.text};--p-label:${c.label};--p-shades:${shades.join(',')}}`,
+      );
+      shades.forEach((_, i) => {
+        const l = shadeColors(id, i, t);
+        rules.push(`${under}[data-line="${id}-${i}"]{--line:${l.now};--line-soon:${l.soon};--line-later:${l.later}}`);
+      });
+    }
+  }
+  return rules.join('\n');
 }

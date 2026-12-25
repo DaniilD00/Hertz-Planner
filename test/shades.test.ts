@@ -84,10 +84,10 @@ describe('shade colours', () => {
 
   it('derives lighter (dashed) and greyer (dotted) versions of each shade, all in the site family', () => {
     const c = shadeColors('hertz', 0);
-    expect(c.now).toBe(PROVIDERS.hertz.colors.now);
+    expect(c.now).toBe(PROVIDERS.hertz.colors.dark.now);
     expect(c.soon).not.toBe(c.now);
     expect(c.later).not.toBe(c.now);
-    expect(shadeColors('hertz', PROVIDERS.hertz.shades.length).now).toBe(c.now); // wraps round
+    expect(shadeColors('hertz', PROVIDERS.hertz.shades.dark.length).now).toBe(c.now); // wraps round
   });
 
   it('marks the grid squares a line passes through', () => {
